@@ -272,7 +272,7 @@ function Rail({
         </div>
 
         <div className="border-t border-white/5 px-3 py-3 text-[11px] leading-relaxed text-ink-400">
-          已索引十万部作品 · 4 部可读扫描
+          已索引十万部作品 · {readable.series.length} 部可读扫描
         </div>
       </aside>
     </>
@@ -337,7 +337,7 @@ function Home({
       {!term ? (
         <div className="flex flex-col items-center pt-[12vh]">
           <h1 className="mb-1 text-center text-[28px] font-semibold tracking-tight text-ink-100">墨页</h1>
-          <p className="mb-7 text-center text-sm text-ink-400">十万册漫画目录，随手可查；四部开源作品可逐页翻阅。</p>
+          <p className="mb-7 text-center text-sm text-ink-400">十万册漫画目录，随手可查；{readable.series.length} 部开源作品可逐页翻阅。</p>
           <div className="w-full">
             <Composer value={query} onChange={onQuery} placeholder="搜索作品标题，例如 one piece" />
           </div>
@@ -503,7 +503,7 @@ function SeriesView({
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold leading-snug text-ink-100">{title}</h1>
           <div className="mt-1.5 text-xs text-ink-400">
-            {[year ? `${year} 年` : null, sourceLabel(source), popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
+            {[year ? `${year} 年` : null, series ? null : sourceLabel(source), popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
               .filter(Boolean)
               .join(" · ")}
           </div>

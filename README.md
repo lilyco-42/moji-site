@@ -17,14 +17,14 @@
 | `mail/index.js` | Email Worker：真实来信落 R2 + 转发 |
 | `tools/mail.py` | Email Routing 别名 CLI |
 | `scripts/copy-media.mjs` | 把 `media/` 硬链到 `dist/`，让派生 AVIF 直接随 Pages 发布 |
-| `media/pages/**` | 5,025 页 AVIF 派生页图（来自 4 部 CC 授权作品） |
+| `media/pages/**` | 5,027 页 AVIF 派生页图（4 部作品，随 Pages 发布） |
 | `media/covers/**` | 2,000 张 AVIF 派生封面 |
 
 ## 数据
 
 - 目录索引：Cloudflare D1 `moji-catalog`，108,533 部作品（Kitsu 63,428 + MangaDex 45,105）。
-- 可读页图：`public/readable.json` 记录 4 部作品共 5,026 页，全部为 CC 授权或原创。
-- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5、CC BY-NC-ND 3.0 与原创内容。
+- 可读页图：`public/readable.json` 记录 9 部作品共 13,735 页（5,026 页随 Pages 发布、8,709 页走 R2 CDN），全部为 CC 授权或原创。
+- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0 与 CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
 
 ## 构建与部署
 
@@ -35,6 +35,8 @@ npm run deploy       # wrangler pages deploy dist --project-name moji
 ```
 
 `npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
+
+另外 8,709 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992）体积 530 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由 `pub-40b913541b6c410b86d461fbb7c58a10.r2.dev/pages/...` 分发；`public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
 
 ## 邮箱（Cloudflare Email Routing）
 
