@@ -13,6 +13,9 @@
 | `src/Reader.tsx` | 逐页阅读器，含阅读进度、上一集/下一集、CC 署名 |
 | `src/data.ts` | 数据层：优先 Pages Functions，失败回退到 `public/catalog.json` 本地检索 |
 | `functions/api/[[route]].ts` | Hono on Pages Functions，读 D1 `moji-catalog`（108,533 行） |
+| `src/Inbox.tsx` | 收件箱页，读 `/api/inbox` |
+| `mail/index.js` | Email Worker：真实来信落 R2 + 转发 |
+| `tools/mail.py` | Email Routing 别名 CLI |
 | `scripts/copy-media.mjs` | 把 `media/` 硬链到 `dist/`，让派生 AVIF 直接随 Pages 发布 |
 | `media/pages/**` | 5,025 页 AVIF 派生页图（来自 4 部 CC 授权作品） |
 | `media/covers/**` | 2,000 张 AVIF 派生封面 |
@@ -33,6 +36,33 @@ npm run deploy       # wrangler pages deploy dist --project-name moji
 
 `npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
 
+## 邮箱（Cloudflare Email Routing）
+
+`lilyco42.top` 的邮件路由已启用（MX route1/2/3.mx.cloudflare.net，DKIM `cf2024-1._domainkey`，SPF 已就位）。
+
+- 收件：`inbox@lilyco42.top` → Worker `moji-mail`（`mail/index.js`）→ R2 桶 `moji-wishes` 的 `mail/inbox/` 前缀 → `GET /api/inbox` → 站点 `#/inbox` 收件箱页。
+- 转发：Worker 落盘后仍 `message.forward()` 到 163 邮箱，两条路并存。
+- catch-all：转发到 `m15178682641@163.com`。
+- 别名管理：`python3 tools/mail.py list|add|remove|destinations|catchall`（用 wrangler 的 OAuth token 调 Email Routing API）。
+
+```bash
+cd tools && python3 mail.py add wish --to m15178682641@163.com --name 许愿信箱
+python3 mail.py list
+python3 mail.py remove wish
+```
+
+部署 Worker：
+
+```bash
+npx wrangler deploy -c mail/wrangler.toml   # https://moji-mail.m15178682641.workers.dev
+```
+
+验证收信时发件人必须用 `a@moji-1cx.pages.dev`：Cloudflare Email Routing 拒收未认证来信（`550 5.7.26`），pages.dev 之外的伪造发件人会被 RBL 拦（`571 5.7.2`）。
+
+## 风控（ALTCHA）
+
+`/api/challenge` 用 `altcha-lib` 生成 SHA-256 工作量证明（cost 5000，10 分钟有效，HMAC 签名）；`/api/request` 校验 solution 后才写入 R2。
+许愿数据全部走 R2（键布局 `wishes/feed/<倒序时间戳>`），限流用强一致的计数器对象 `wishes/counter/<clientHash>.json` —— R2 的 `list` 是最终一致的，不能用来计数。
 ## 体积基准
 
 完整实测见 `../manga-api/docs/benchmark.md`。摘要：
