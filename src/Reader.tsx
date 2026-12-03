@@ -9,6 +9,28 @@ type Props = {
   onChapter: (id: string) => void;
 };
 
+const RESUME_KEY = "moji-resume";
+
+// 阅读进度只存本机：按作品记住最近读到的卷，详情页可一键续读。
+export function loadResume(seriesId: string): string | null {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(RESUME_KEY) ?? "{}") as Record<string, string>;
+    return saved[seriesId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const saveResume = (seriesId: string, chapter: string) => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(RESUME_KEY) ?? "{}") as Record<string, string>;
+    saved[seriesId] = chapter;
+    window.localStorage.setItem(RESUME_KEY, JSON.stringify(saved));
+  } catch {
+    // 隐私模式下 localStorage 不可写，忽略即可
+  }
+};
+
 export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   const index = Math.max(0, series.chapters.findIndex((chapter) => chapter.id === chapterId));
   const chapter = series.chapters[index]!;
@@ -17,7 +39,8 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
     setProgress(0);
-  }, [chapter.id]);
+    saveResume(series.id, chapter.id);
+  }, [chapter.id, series.id]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -30,6 +53,17 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
 
   const previous = series.chapters[index - 1];
   const next = series.chapters[index + 1];
+
+  // 左右方向键翻卷，翻页阅读时不必回到顶栏。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "ArrowLeft" && previous) onChapter(previous.id);
+      if (event.key === "ArrowRight" && next) onChapter(next.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [next, onChapter, previous]);
 
   return (
     <div className="min-h-full">
@@ -46,7 +80,7 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">{series.title}</div>
             <div className="truncate text-xs text-ink-400">
-              {chapter.title} · {chapter.pages.length} 页
+              {chapter.title} · {chapter.pages.length} 页 · {Math.round(progress * 100)}%
             </div>
           </div>
           <div className="hidden items-center gap-1 sm:flex">

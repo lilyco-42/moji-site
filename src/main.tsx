@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { AtSign, BookOpen, ChevronRight, Gift, ImageOff, Inbox, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadReadable, localSearch, search, sourceLabel, trending } from "./data";
 import type { Catalog, Entry, Readable, ReadableSeries } from "./data";
-import { Reader } from "./Reader";
+import { Reader, loadResume } from "./Reader";
 import { RequestView } from "./Request";
 import { InboxView } from "./Inbox";
 import { AliasesView } from "./Aliases";
@@ -347,6 +347,12 @@ function Home({
   hot: Entry[];
   onPick: (id: string) => void;
 }) {
+  const readableMatches = term
+    ? readable.series.filter((item) => {
+        const needle = term.toLowerCase();
+        return item.title.toLowerCase().includes(needle) || (item.author ?? "").toLowerCase().includes(needle);
+      })
+    : [];
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16">
       {!term ? (
@@ -373,13 +379,38 @@ function Home({
         <div className="sticky top-0 z-10 -mx-4 bg-ink-800/95 px-4 pb-3 pt-4 backdrop-blur-md">
           <Composer value={query} onChange={onQuery} placeholder="搜索作品标题" />
           <div className="mt-2 px-1 text-xs text-ink-400">
-            {hits.length > 0 ? `找到 ${hits.length} 条匹配` : "没有匹配的作品，换个关键词试试"}
+            {readableMatches.length + hits.length > 0 ? `找到 ${readableMatches.length + hits.length} 条匹配` : "没有匹配的作品，换个关键词试试"}
           </div>
         </div>
       )}
 
       {term ? (
         <div className="mt-2 space-y-0.5">
+          {readableMatches.length > 0 && (
+            <div className="mb-3 rounded-xl border border-white/10 bg-ink-850/60 p-2">
+              <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读全文</div>
+              {readableMatches.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onPick(item.id)}
+                  className="row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left"
+                >
+                  <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
+                    <Artwork src={item.cover} alt={item.title} className="h-full w-full object-cover" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14px] text-ink-100">{item.title}</div>
+                    <div className="truncate text-[11px] text-ink-300">
+                      {item.chapters.length} 集 · 
+                      {item.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0).toLocaleString("zh-CN")} 页 · {item.license}
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="shrink-0 text-ink-400" />
+                </button>
+              ))}
+            </div>
+          )}
           {hits.map((entry) => (
             <ResultRow key={entry[0]} entry={entry} onPick={onPick} />
           ))}
@@ -503,6 +534,15 @@ function SeriesView({
   const popularity = (record?.popularity as number | undefined) ?? entry?.[3] ?? 0;
   const source = (record?.source as string | undefined) ?? entry?.[5] ?? "kitsu";
   const chapters = series?.chapters.length ?? 0;
+  const resumeChapter = series
+    ? (() => {
+        const saved = loadResume(series.id);
+        if (!saved) return null;
+        const found = series.chapters.findIndex((chapter) => chapter.id === saved);
+        // 读完最后一卷就不再提示续读
+        return found >= 0 && found < series.chapters.length - 1 ? series.chapters[found]! : null;
+      })()
+    : null;
   const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0) ?? 0;
 
   if (!entry && !series && !record) {
@@ -530,13 +570,24 @@ function SeriesView({
             </div>
           )}
           {series && (
-            <button
-              type="button"
-              onClick={() => onRead(series.chapters[0]!.id)}
-              className="mt-4 rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white"
-            >
-              从第一集开始阅读
-            </button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onRead((resumeChapter ?? series.chapters[0]!).id)}
+                className="rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white"
+              >
+                {resumeChapter ? `续读 ${resumeChapter.title}` : "从第一集开始阅读"}
+              </button>
+              {resumeChapter && (
+                <button
+                  type="button"
+                  onClick={() => onRead(series.chapters[0]!.id)}
+                  className="rounded-full border border-white/15 px-4 py-1.5 text-[13px] text-ink-300 transition hover:bg-white/10"
+                >
+                  从头开始
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
