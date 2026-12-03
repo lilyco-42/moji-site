@@ -1,0 +1,8 @@
+name = "moji"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moji-catalog"
+database_id = "cd0683a2-7168-459f-ae99-6adf1588c83b"
