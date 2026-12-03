@@ -185,4 +185,49 @@ app.get("/requests", async (context) => {
     items: wishes.map((wish) => ({ title: wish.title, note: wish.note, created_at: wish.at })),
   });
 });
+// ---------- 收件箱：读取 moji-mail Worker 落进 R2 的邮件 ----------
+
+type StoredMail = {
+  from: string;
+  to: string;
+  subject: string;
+  received_at: number;
+  size: number;
+  truncated: boolean;
+  text: string;
+};
+
+app.get("/inbox", async (context) => {
+  const limit = Math.min(30, Math.max(1, Number.parseInt(context.req.query("limit") ?? "12", 10) || 12));
+  const listed = await context.env.WISHES.list({ prefix: "mail/inbox/", limit });
+  const mails = await Promise.all(
+    listed.objects.map(async (object) => {
+      const stored = await context.env.WISHES.get(object.key);
+      if (!stored) return null;
+      const record = (await stored.json()) as StoredMail;
+      return {
+        key: object.key.slice("mail/inbox/".length),
+        from: record.from,
+        to: record.to,
+        subject: record.subject,
+        received_at: record.received_at,
+        size: record.size,
+        preview: (record.text ?? "").slice(0, 400),
+      };
+    }),
+  );
+  return context.json({ items: mails.filter(Boolean) });
+});
+
+app.get("/inbox/:name", async (context) => {
+  const name = context.req.param("name");
+  // 只接受 R2 键的文件名部分，避免路径穿越
+  if (!/^[0-9]{14}-[0-9a-f]{8}\.json$/.test(name)) {
+    return context.json({ error: "not found" }, 404);
+  }
+  const stored = await context.env.WISHES.get("mail/inbox/" + name);
+  if (!stored) return context.json({ error: "not found" }, 404);
+  return context.json(await stored.json());
+});
+
 export const onRequest = handle(app);

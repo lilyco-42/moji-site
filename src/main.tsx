@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BookOpen, ChevronRight, Gift, ImageOff, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { BookOpen, ChevronRight, Gift, ImageOff, Inbox, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadReadable, localSearch, search, sourceLabel, trending } from "./data";
 import type { Catalog, Entry, Readable, ReadableSeries } from "./data";
 import { Reader } from "./Reader";
 import { RequestView } from "./Request";
+import { InboxView } from "./Inbox";
 import "./style.css";
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -14,12 +15,14 @@ const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉
 type Route =
   | { view: "home" }
   | { view: "request" }
+  | { view: "inbox" }
   | { view: "series"; id: string }
   | { view: "read"; id: string; chapter: string };
 
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#[/]?/, String()).split("/").filter(Boolean);
   if (parts[0] === "request") return { view: "request" };
+  if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "series" && parts[1]) return { view: "series", id: decodeURIComponent(parts[1]) };
   if (parts[0] === "read" && parts[1])
     return { view: "read", id: decodeURIComponent(parts[1]), chapter: decodeURIComponent(parts[2] ?? "") };
@@ -138,6 +141,7 @@ export function App() {
           setQuery("");
         }}
         onWish={() => navigate("/request")}
+        onInbox={() => navigate("/inbox")}
         onPick={onPick}
       />
 
@@ -157,7 +161,9 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "request" ? (
+          {route.view === "inbox" ? (
+            <InboxView />
+          ) : route.view === "request" ? (
             <RequestView />
           ) : route.view === "series" ? (
             <SeriesView
@@ -189,6 +195,7 @@ function Rail({
   onClose,
   onHome,
   onWish,
+  onInbox,
   onPick,
 }: {
   open: boolean;
@@ -196,6 +203,7 @@ function Rail({
   onClose: () => void;
   onHome: () => void;
   onWish: () => void;
+  onInbox: () => void;
   onPick: (id: string) => void;
 }) {
   return (
@@ -238,6 +246,13 @@ function Rail({
             className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"
           >
             <Gift size={15} /> 许愿求书
+          </button>
+          <button
+            type="button"
+            onClick={onInbox}
+            className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"
+          >
+            <Inbox size={15} /> 收件箱
           </button>
         </div>
 
