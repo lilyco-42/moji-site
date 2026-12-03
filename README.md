@@ -27,8 +27,8 @@
 ## 数据
 
 - 目录索引：Cloudflare D1 `moji-catalog`，108,533 部作品（Kitsu 63,428 + MangaDex 45,105）。
-- 可读页图：`public/readable.json` 记录 15 部作品共 17,816 页（5,026 页随 Pages 发布、12,790 页走 R2 CDN），全部为 CC 授权、公有领域或原创。
-- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品、公有领域作品（Little Nemo、Dream of the Rarebit Fiend）及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
+- 可读页图：`public/readable.json` 记录 16 部作品共 19,891 页（5,026 页随 Pages 发布、14,865 页走 R2 CDN），全部为 CC 授权、公有领域或原创。
+- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品、公有领域作品（Little Nemo、Dream of the Rarebit Fiend、Thimble Theatre）及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
 
 ## 构建与部署
 
@@ -40,9 +40,9 @@ npm run deploy       # wrangler pages deploy dist --project-name moji
 
 `npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
 
-另外 12,790 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992、Gaia 947、Jesus and Mo 1,336、Bound by Law? 72、Theft! 486、Little Nemo 420、Dream of the Rarebit Fiend 820）体积 938 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
+另外 14,865 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992、Gaia 947、Jesus and Mo 1,336、Bound by Law? 72、Theft! 486、Little Nemo 420、Dream of the Rarebit Fiend 820、Thimble Theatre 2,075）体积 1,361 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
 `public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
-生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice,gaia,jesus-and-mo,bound-by-law,theft,little-nemo,dream-of-the-rarebit-fiend`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
+生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice,gaia,jesus-and-mo,bound-by-law,theft,little-nemo,dream-of-the-rarebit-fiend,popeye`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
 
 ## 邮箱（Cloudflare Email Routing）
 
