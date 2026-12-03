@@ -75,3 +75,22 @@ body {
   from { background-position: 120% 0; }
   to { background-position: -120% 0; }
 }
+
+/* ALTCHA 工作量证明组件：与 chatgpt 深灰语言保持一致 */
+.altcha-wrap {
+  --altcha-max-width: 100%;
+  --altcha-color-base: #212121;
+  --altcha-color-base-content: #ececec;
+  --altcha-color-neutral: #212121;
+  --altcha-color-neutral-content: #ececec;
+  --altcha-color-primary: #ececec;
+  --altcha-color-primary-content: #0d0d0d;
+  --altcha-border-color: #3f3f3f;
+  --altcha-border-radius: 12px;
+  --altcha-input-background-color: #262626;
+  --altcha-input-border-radius: 10px;
+  display: block;
+}
+.altcha-wrap altcha-widget {
+  font-size: 13px;
+}

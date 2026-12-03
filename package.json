@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "altcha": "^3.8.0",
+    "altcha-lib": "^2.10.0",
     "hono": "^4.9.0",
     "lucide-react": "^0.469.0",
     "react": "^19.0.0",
