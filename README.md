@@ -3,6 +3,8 @@
 线上地址：
 
 - 主站 https://moji-1cx.pages.dev
+- 自定义域 https://moji.lilyco42.top（Worker `moji-pages-proxy` 反代到 Pages）
+- 媒体域 https://media.lilyco42.top（R2 桶 `moji-pages` 自定义域 + Worker `moji-media` 边缘缓存）
 - 目录检索 API `https://moji-1cx.pages.dev/api/search?q=one%20piece`
 
 ## 结构
@@ -17,6 +19,8 @@
 | `mail/index.js` | Email Worker：真实来信落 R2 + 转发 |
 | `tools/mail.py` | Email Routing 别名 CLI |
 | `scripts/copy-media.mjs` | 把 `media/` 硬链到 `dist/`，让派生 AVIF 直接随 Pages 发布 |
+| `pages-proxy/index.js` | Worker：`moji.lilyco42.top/*` 反代到 `moji-1cx.pages.dev` |
+| `media-worker/index.js` | Worker：`media.lilyco42.top/*` 给 R2 桶加 Cache API 缓存与 Range 支持 |
 | `media/pages/**` | 5,027 页 AVIF 派生页图（4 部作品，随 Pages 发布） |
 | `media/covers/**` | 2,000 张 AVIF 派生封面 |
 
@@ -36,7 +40,9 @@ npm run deploy       # wrangler pages deploy dist --project-name moji
 
 `npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
 
-另外 8,709 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992）体积 530 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由 `pub-40b913541b6c410b86d461fbb7c58a10.r2.dev/pages/...` 分发；`public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
+另外 8,709 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992）体积 530 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
+`public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
+生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
 
 ## 邮箱（Cloudflare Email Routing）
 
@@ -77,3 +83,14 @@ npx wrangler deploy -c mail/wrangler.toml   # https://moji-mail.m15178682641.wor
 ## 许可与来源
 
 本仓库只含代码与元数据。页图版权归原作者，按各自的 CC 许可使用；NC / ND 条款意味着不可用于商业用途、不可演绎。
+
+## 自定义域是怎么接上的（token 没有 dns_records 权限时）
+
+wrangler 的 OAuth token 缺 `dns_records` scope，`POST /zones/{zone}/dns_records` 一律 `code 10000 Authentication error`，Pages 的 `moji.lilyco42.top` 自定义域因此长期卡在 `pending`（`CNAME record not set`），且按 id `DELETE` 报 `8000021`。可用绕法：
+
+1. `DELETE /accounts/{acct}/pages/projects/moji/domains/moji.lilyco42.top`（**按域名删除**，不是按 id）。
+2. `POST /accounts/{acct}/r2/buckets/moji-pages/domains/custom`，body `{"domain":"moji.lilyco42.top","enabled":true,"zoneId":"ad2abb6318590435938c1d321f9d7a8a"}`。R2 定制域接口用的是 R2/containers 权限，**会自动在 zone 里建好 A 记录**，不需要 dns_records。约 40–70 s 后 `ssl` 与 `ownership` 变 `active`。
+3. 部署 Worker `moji-pages-proxy`（route `moji.lilyco42.top/*`）。**zone 的 Worker route 优先于 R2 定制域**，实测该主机名返回的是 Pages 站点（响应头 `x-moji-proxy: pages`），而不是 R2 桶内容；R2 定制域留着当 DNS 记录来源即可。
+4. `media.lilyco42.top` 同理挂在 `moji-pages` 桶上，但那里没有同名 Worker route 抢，所以它就是纯 R2 内容 + `moji-media` Worker 缓存层。
+
+本地测试注意：本机 Clash TUN 用 fake-IP，`*.lilyco42.top` 会在本机解析成 `198.18.x.x`，裸 `curl` 全返回 000（`SSL routines::unexpected eof while reading`），**不是 Cloudflare 的问题**。改用 `curl --resolve moji.lilyco42.top:443:104.21.79.242 ...` 或 `--doh-url https://cloudflare-dns.com/dns-query`；判断公网传播只能查 `https://dns.google/resolve?name=...&type=A`（`nslookup` 走本机 TUN，全是假 IP）。

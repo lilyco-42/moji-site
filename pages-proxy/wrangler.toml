@@ -1,0 +1,7 @@
+name = "moji-pages-proxy"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[[routes]]
+pattern = "moji.lilyco42.top/*"
+zone_name = "lilyco42.top"

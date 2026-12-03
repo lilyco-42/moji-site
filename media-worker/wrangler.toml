@@ -1,0 +1,11 @@
+name = "moji-media"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "PAGES"
+bucket_name = "moji-pages"
+
+[[routes]]
+pattern = "media.lilyco42.top/*"
+zone_name = "lilyco42.top"
