@@ -230,4 +230,62 @@ app.get("/inbox/:name", async (context) => {
   return context.json(await stored.json());
 });
 
+// ---------- 邮箱别名自助管理：catch-all 已指向 moji-mail Worker，任意别名都能收信 ----------
+
+const ALIAS_NAME = /^[a-z0-9][a-z0-9._-]{1,29}$/;
+
+type Alias = { name: string; address: string; label: string; created_at: number };
+
+const aliasKey = (name: string): string => "mail/aliases/" + name + ".json";
+
+const readAliases = async (bucket: R2Bucket): Promise<Alias[]> => {
+  const listed = await bucket.list({ prefix: "mail/aliases/", limit: 100 });
+  const items = await Promise.all(
+    listed.objects.map(async (object) => {
+      const stored = await bucket.get(object.key);
+      return stored ? ((await stored.json()) as Alias) : null;
+    }),
+  );
+  return items
+    .filter((item): item is Alias => Boolean(item))
+    .sort((left, right) => left.address.localeCompare(right.address));
+};
+
+app.get("/aliases", async (context) => {
+  const alias = await readAliases(context.env.WISHES);
+  return context.json({ items: alias, domain: "lilyco42.top", catch_all: true });
+});
+
+app.post("/alias", async (context) => {
+  const body = (await context.req.json().catch(() => null)) as { name?: string; label?: string } | null;
+  const name = (body?.name ?? "").trim().toLowerCase();
+  if (!ALIAS_NAME.test(name)) {
+    return context.json({ error: "别名只能是 2–30 位小写字母、数字、点、下划线或连字符" }, 400);
+  }
+  const bucket = context.env.WISHES;
+  const key = aliasKey(name);
+  const existing = await bucket.head(key);
+  if (existing) return context.json({ error: "这个别名已经存在" }, 409);
+  const record: Alias = {
+    name,
+    address: name + "@lilyco42.top",
+    label: (body?.label ?? "").trim().slice(0, 60),
+    created_at: Math.floor(Date.now() / 1000),
+  };
+  await bucket.put(key, JSON.stringify(record), {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+  return context.json({ ok: true, item: record });
+});
+
+app.delete("/alias/:name", async (context) => {
+  const name = context.req.param("name").toLowerCase();
+  if (!ALIAS_NAME.test(name)) return context.json({ error: "not found" }, 404);
+  const bucket = context.env.WISHES;
+  const existing = await bucket.head(aliasKey(name));
+  if (!existing) return context.json({ error: "not found" }, 404);
+  await bucket.delete(aliasKey(name));
+  return context.json({ ok: true });
+});
+
 export const onRequest = handle(app);
