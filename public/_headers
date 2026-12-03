@@ -1,6 +1,9 @@
 /catalog.json
   Cache-Control: public, max-age=300, must-revalidate
   Content-Type: application/json; charset=utf-8
+/catalog-lite.json
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+  Content-Type: application/json; charset=utf-8
 /readable.json
   Cache-Control: public, max-age=300, must-revalidate
   Content-Type: application/json; charset=utf-8

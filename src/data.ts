@@ -52,10 +52,10 @@ export function loadReadable(): Promise<Readable> {
   return readablePromise;
 }
 
-// 本地开发（vite dev）没有 Functions 时用这份兜底，生产上不会走到。
+// 兜底索引只含人气前 2 万条（1.5 MB / br 后 369 KB），用于 Functions 不可用时仍能本地搜索。
 export function loadFallback(): Promise<Catalog> {
   if (!fallbackPromise) {
-    fallbackPromise = fetch("/catalog.json")
+    fallbackPromise = fetch("/catalog-lite.json")
       .then((response) => {
         if (!response.ok) throw new Error(`catalog ${response.status}`);
         return response.json() as Promise<Catalog>;
