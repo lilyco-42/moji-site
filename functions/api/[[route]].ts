@@ -532,8 +532,7 @@ app.get("/series/:id", async (context) => {
   // 漫蛙来源的条目不在 D1 里，详情直接问上游。
   if (isMwId(id)) {
     const comicId = id.slice(MW_PREFIX.length);
-    const detail = await mwDetail(comicId);
-    const chapters = await mwChapters(comicId);
+    const [detail, chapters] = await Promise.all([mwDetail(comicId), mwChapters(comicId)]);
     if (!detail || !chapters.length) return context.json({ error: "not found" }, 404);
     return context.json({
       id,
@@ -1488,9 +1487,9 @@ app.get("/md/find", async (context) => {
   const mwId = isMwId(id) ? id : isMwId(title) ? title : "";
   if (mwId) {
     const comicId = mwId.slice(MW_PREFIX.length);
-    const chapters = await mwChapters(comicId);
+    // 章节表与详情互不依赖，并行拉；串行的话冷缓存要多等一个 RTT。
+    const [chapters, detail] = await Promise.all([mwChapters(comicId), mwDetail(comicId)]);
     if (!chapters.length) return context.json({ error: "not found", mangaId: null }, 404);
-    const detail = await mwDetail(comicId);
     return context.json({
       mangaId: comicId,
       title: detail?.title ?? "",
@@ -1808,9 +1807,12 @@ app.get("/md/chapter/:chapterId", async (context) => {
   // 漫蛙：token = mw_<comicId>_<chapterId>，和 Weeb Central 共用同一个阅读器。
   const mwTokenParts = parseMwToken(chapterId);
   if (mwTokenParts) {
-    const files = await mwImages(mwTokenParts.chapterId);
+    // 页图列表与章节表并行：阅读器首屏最在乎的是 pages，章节表只用来算上下话。
+    const [files, siblings] = await Promise.all([
+      mwImages(mwTokenParts.chapterId),
+      mwChapters(mwTokenParts.comicId),
+    ]);
     if (!files.length) return context.json({ error: "no pages" }, 404);
-    const siblings = await mwChapters(mwTokenParts.comicId);
     const index = siblings.findIndex((row) => row.id === chapterId);
     const current = index >= 0 ? siblings[index]! : null;
     return context.json({
@@ -1832,9 +1834,8 @@ app.get("/md/chapter/:chapterId", async (context) => {
   // Weeb Central：token = wc_<seriesId>_<chapterId>
   const wc = parseWcToken(chapterId);
   if (wc) {
-    const files = await wcImages(wc.chapterId);
+    const [files, siblings] = await Promise.all([wcImages(wc.chapterId), wcChapters(wc.seriesId)]);
     if (!files.length) return context.json({ error: "no pages" }, 404);
-    const siblings = await wcChapters(wc.seriesId);
     const token = wcToken(wc.seriesId, wc.chapterId);
     const index = siblings.findIndex((row) => row.id === token);
     const current = index >= 0 ? siblings[index]! : null;

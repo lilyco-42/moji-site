@@ -98,6 +98,29 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     return () => window.removeEventListener("scroll", onScroll);
   }, [data, chapterId, seriesId]);
 
+  // 预取下一话：读者翻到话尾才点「下一话」时，页图列表要回源 + 解密，
+  // 冷缓存下要 2–4 s。这里提前把下一话的页列表和前三张图拉进浏览器缓存，
+  // 点击时基本是瞬开。只在页面空闲时做，不抢当前话的带宽。
+  useEffect(() => {
+    if (!data?.next) return;
+    const nextId = data.next;
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+    const run = () => {
+      mdChapter(nextId)
+        .then((next) => {
+          if (!next) return;
+          next.pages.slice(0, 3).forEach((src) => {
+            const img = new Image();
+            img.decoding = "async";
+            img.src = src;
+          });
+        })
+        .catch(() => undefined);
+    };
+    if (idle) idle(run);
+    else window.setTimeout(run, 1200);
+  }, [data?.next]);
+
   const jump = useCallback(
     (target: string | null) => {
       if (target) onChapter(target);
