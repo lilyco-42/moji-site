@@ -262,18 +262,34 @@ const MAX_FALLBACK_BUCKETS = 3;
 
 // 合并多路结果并按 id 去重：静态分支原来直接 [...mw, ...items]，同一部作品会被
 // 本地快照与上游搜索各塞一次（实测「灌篮高手」第 5、6 条重复）。
-const mergeRows = (groups: Row[][], limit: number): Row[] => {
+// 合并多路结果。以前是「先来的整组排前面」，于是漫蛙组里的
+// 「One piece chopp stick」会压过静态目录里的正传「One Piece」。
+// 现在按标题与查询词的贴合度重排，同分保持各路原始顺序。
+const mergeRows = (groups: Row[][], limit: number, query = ""): Row[] => {
   const seen = new Set<string>();
-  const out: Row[] = [];
+  const out: { row: Row; order: number; rank: number }[] = [];
+  const needle = query.trim().toLowerCase();
   for (const group of groups) {
     for (const entry of group) {
       if (seen.has(entry[0])) continue;
       seen.add(entry[0]);
-      out.push(entry);
-      if (out.length >= limit) return out;
+      const title = entry[1].toLowerCase();
+      const rank = !needle
+        ? 1
+        : title === needle
+          ? 0
+          : title.startsWith(needle)
+            ? 1
+            : title.includes(needle)
+              ? 2
+              : 3;
+      out.push({ row: entry, order: out.length, rank });
     }
   }
-  return out;
+  return out
+    .sort((a, b) => a.rank - b.rank || a.order - b.order)
+    .slice(0, limit)
+    .map((item) => item.row);
 };
 
 const assetSearch = async (context: Context, query: string, limit: number): Promise<AssetEntry[]> => {
@@ -405,7 +421,7 @@ const mwSnapshot = async (context: Context): Promise<MwSnapshot | null> =>
 // 画集/同人/汉化/番外 这类衍生条目：标题里出现就降权，避免压过正传。
 const DERIVATIVE = /原画集|画集|设定集|同人|汉化|番外|短篇|合集|总集篇|公式书|外传/;
 // 标题以方括号开头的基本都是汉化组/社团命名的同人本（`[5t5汉化][Accel Art] …`）。
-const BRACKETED = /^\s*[\[【]/;
+const BRACKETED = /^\s*[\[【(（]/;
 
 // 同人本/衍生作的统一降权：顿号串多个 CP 或场景、带 × 配对、标题长到不像书名。
 // 本地快照与上游结果都要过这一层，否则「海贼王喜欢肛交、足交的乌塔」会排到剧场版前面。
@@ -415,6 +431,10 @@ const noisePenalty = (query: string, candidate: string): number => {
   if (DERIVATIVE.test(candidate)) penalty += 2;
   if (/、|×|✕/.test(candidate)) penalty += 3;
   if (candidate.length > query.length * 2 + 6) penalty += 3;
+  // 查询词只出现在标题中段/末尾＝衍生作特征：
+  // 「Passion Fruit(ONE PIECE)」是海贼王同人本，不该压过正传。
+  const lowered = candidate.toLowerCase();
+  if (lowered.includes(query.toLowerCase()) && !lowered.startsWith(query.toLowerCase())) penalty += 4;
   return penalty;
 };
 
@@ -491,7 +511,10 @@ const search = async (context: Context, raw: string, limit: number) => {
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
   // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。
-  const mwTerm = hasCjk(raw) ? raw : hasCjk(query) ? query : "";
+  // 中文用原始词（别名表会把「海贼王」转成英文，那样漫蛙查不到）；
+  // 拉丁词同样要查漫蛙——站里有大量英文标题的同人/短篇（`Parasitize`），
+  // 只走静态分片会漏。命中质量由 mwScore 把关，跑题的会被打成 9 丢掉。
+  const mwTerm = raw.trim().length >= 2 ? raw.trim() : "";
   // 两路并行：本地快照（覆盖全部 15,188 部，不依赖上游可用性）+ 上游搜索（补上游独有的相关度）。
   // 上游挂了、慢了都不影响本地命中，这是「搜索不到」的主要修复。
   const mwPromise = mwTerm
@@ -510,6 +533,9 @@ const search = async (context: Context, raw: string, limit: number) => {
         // 同分时短的排前面：搜「灌篮高手」正传要压过「…全国大赛篇(全彩版本)」。
         return merged
           .map((entry, order) => ({ entry, order, score: mwScore(mwTerm, entry[1]) + noisePenalty(mwTerm, entry[1]) }))
+          // 9 分＝和查询词毫无关系（上游搜索是模糊的，`one piece` 会带出一堆
+          // 完全无关的中文标题）。拉丁词查询尤其需要这一刀。
+          .filter(({ score }) => score < 9)
           .sort(
             (a, b) =>
               a.score - b.score ||
@@ -538,7 +564,7 @@ const search = async (context: Context, raw: string, limit: number) => {
     const items = await assetSearch(context, query, limit);
     const mw = await mwPromise;
     return context.json({
-      items: mergeRows([mw, items], limit),
+      items: mergeRows([mw, items], limit, raw),
       mode: mw.length ? "static+manwa" : "static",
       backend: "static",
     });
@@ -593,7 +619,7 @@ const search = async (context: Context, raw: string, limit: number) => {
     tripDb(String(error));
     const items = await assetSearch(context, query, limit);
     const mw = await mwPromise;
-    return context.json({ items: mergeRows([mw, items], limit), mode: mw.length ? "static+manwa" : "static", backend: "static" });
+    return context.json({ items: mergeRows([mw, items], limit, raw), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }
 };
 
