@@ -761,9 +761,11 @@ function ManwaView({
         {tag ? `（${tag}）` : ""}
       </h1>
       <p className="mt-1 text-[12px] text-ink-400">
-        {tag
-          ? "按标签从目录快照里筛选。切到「全部」可浏览全量索引，按 id 倒序即新作在前。"
-          : "中文源，页图由墨页代理解密直出。全量索引按收录顺序倒排，新作在前；按标签可切到人工整理的分类。"}
+        {needle
+          ? `在 17.2 万部全量索引里按标题匹配，命中按贴合度排序。`
+          : tag
+            ? "标签来自上游的人工分类，覆盖全量索引。切到「全部」按收录顺序倒排浏览，新作在前。"
+            : "中文源，页图由墨页代理解密直出。全量索引覆盖上游 17.2 万部，按收录顺序倒排，新作在前。"}
       </p>
       <div className="relative mt-3">
         <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
