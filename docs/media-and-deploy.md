@@ -118,3 +118,40 @@ node scripts/build-search-shards.mjs   # 注入分片 + 生成 cjk.json
 ```
 
 `/api/mw/catalog` 读快照并在边缘缓存一天，所以标签浏览不依赖上游可用性。
+
+### 中文标题解析（为什么「灌篮高手」不会指到原画集）
+
+漫蛙没有卷/话之外的元数据，标题常被汉化组改写（`[5t5汉化][Accel Art] 恶堕变形记-丽日御茶子（我的英雄学院）`），
+所以中文解析不能只靠字符串包含。`/api/md/find` 的处理顺序：
+
+1. `mwLocalSearch()` 先查本地 15,188 部快照（0 网络开销），再用上游 `mwSearch()` 补足，按 id 去重。
+2. `mwScore()` 打分：全等 0 / 前缀 1 / 同字异序（`charOverlap ≥ 0.999`）1 / 包含 2 / `charOverlap ≥ 0.75` 3 /
+   作者命中 4 / 其余 9。**`charOverlap` 用字符多重集而不是分词**，中文没有词边界，
+   只有这样才认得出「欺妻复欺妻」→「欺妻复妻欺」。
+3. `DERIVATIVE`（`原画集|画集|设定集|同人|汉化|番外|短篇|合集|总集篇|公式书|外传`）命中且查询本身
+   不含这类词时 **+2 降权**；`likeMain()` 再要求标题等于查询、以查询开头、或不含 `[【(（` 且长度不超查询 +6。
+   这一层是防「点进去是一本 H 同人本」。
+4. 前 3 名**并行**探章节表，按「打分 → 章节数多 → 标题短」排序取第一个有章节的。
+   正传通常几百话、画集只有 1 话，章节数是最可靠的"是不是正传"信号。
+5. 全部候选被过滤掉时**继续走 Weeb Central**：`钢之炼金术师` → `Fullmetal Alchemist`、
+   `我的英雄学院` → `My Hero Academia` 都是这么落到英文源的（`QUERY_ALIASES` 里有对应别名）。
+
+实测 18 部中文热门作品全部可读（`/tmp/cjkread.py`），随机 60 部端到端抽样 60/60 通过、
+合计 2,509 话 / 3,593 页，首图与末页均 200 `image/webp`。
+
+### 速度与稳定性
+
+| 手段 | 位置 | 作用 |
+| --- | --- | --- |
+| `withEdgeCache` | `/search` 120 s、`/trending` 300 s、`/mw/catalog` 300 s | 边缘命中直接返回，响应头带 `x-moji-cache: hit` |
+| `memoOnce` / `memoGet` | `assetJson`、`mwSnapshot`、`dbDown` | isolate 内 L1，3 MB 快照只 `JSON.parse` 一次 |
+| `dbDown` / `tripDb` | `/search`、`/trending` | D1 额度打满（code 7500）后熔断 60 s，直接走静态分片，不再白等 1.5 s |
+| `fetchWithRetry` | `mwJson`、`wcFetch`、图片代理 | 8 s 硬超时 + 指数退避 350×2ⁿ，只重试 429/5xx |
+| 主备 CDN | `/md/img` 漫蛙分支 | `tu.mhttu.cc` 失败自动换 `tu.mwzu.cc` |
+| `Promise.all` | `/md/find`、`/md/chapter`、`/series/:id` | 章节表与详情/页图并行，省一个 RTT |
+| 预取下一话 | `src/MangaReader.tsx` | `requestIdleCallback` 里拉下一话页表并预热前三张图 |
+
+实测（`https://moji.lilyco42.top`）：`/api/md/find` 0.25–0.37 s、`/api/md/chapter` 0.32 s、
+`/api/series/mw-*` 0.27–0.31 s、`/api/search` 缓存后 0.24–0.31 s（改造前冷路径 0.42–17.96 s）。
+
+所有阈值集中在 `functions/api/_lib/config.ts`，不要在业务代码里写魔法数字。
