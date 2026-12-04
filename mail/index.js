@@ -183,6 +183,18 @@ function extractText(raw) {
 }
 
 export default {
+  // HTTP 侧只暴露无状态的健康探针；收件列表仍由 Pages Function 的 /api/inbox 提供。
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health" || url.pathname === "/") {
+      return new Response(
+        JSON.stringify({ ok: true, service: "moji-mail", routes: ["/health"] }),
+        { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } },
+      );
+    }
+    return new Response("not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  },
+
   async email(message, env) {
     const raw = await new Response(message.raw).text();
     const [head] = splitHeadBody(raw);

@@ -3,3 +3,5 @@ dist/
 media/
 .wrangler/
 *.log
+# 由 scripts/build-search-shards.mjs 在构建时从 public/catalog.json 生成
+public/search/

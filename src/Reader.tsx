@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReadableSeries } from "./data";
 
@@ -11,20 +11,36 @@ type Props = {
 
 const RESUME_KEY = "moji-resume";
 
-// 阅读进度只存本机：按作品记住最近读到的卷，详情页可一键续读。
-export function loadResume(seriesId: string): string | null {
+type Resume = { chapter: string; page: number };
+
+const readResume = (): Record<string, Resume> => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(RESUME_KEY) ?? "{}") as Record<string, string>;
-    return saved[seriesId] ?? null;
+    const raw = JSON.parse(window.localStorage.getItem(RESUME_KEY) ?? "{}") as Record<string, unknown>;
+    const out: Record<string, Resume> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (value && typeof value === "object") {
+        const entry = value as Partial<Resume>;
+        if (typeof entry.chapter === "string") out[key] = { chapter: entry.chapter, page: Number(entry.page) || 0 };
+      } else if (typeof value === "string") {
+        // 兼容旧版本只记卷 id 的格式
+        out[key] = { chapter: value, page: 0 };
+      }
+    }
+    return out;
   } catch {
-    return null;
+    return {};
   }
+};
+
+// 阅读进度只存本机：按作品记住最近读到的卷与页，详情页可一键续读。
+export function loadResume(seriesId: string): Resume | null {
+  return readResume()[seriesId] ?? null;
 }
 
-const saveResume = (seriesId: string, chapter: string) => {
+const saveResume = (seriesId: string, chapter: string, page: number) => {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(RESUME_KEY) ?? "{}") as Record<string, string>;
-    saved[seriesId] = chapter;
+    const saved = readResume();
+    saved[seriesId] = { chapter, page };
     window.localStorage.setItem(RESUME_KEY, JSON.stringify(saved));
   } catch {
     // 隐私模式下 localStorage 不可写，忽略即可
@@ -35,12 +51,44 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   const index = Math.max(0, series.chapters.findIndex((chapter) => chapter.id === chapterId));
   const chapter = series.chapters[index]!;
   const [progress, setProgress] = useState(0);
+  const [seen, setSeen] = useState(0);
+  const [restored, setRestored] = useState(false);
+  const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
 
+  // 换卷：先把该卷上次读到的页滚进视口，再开始记录新进度。
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "auto" });
     setProgress(0);
-    saveResume(series.id, chapter.id);
-  }, [chapter.id, series.id]);
+    setRestored(false);
+    const saved = loadResume(series.id);
+    const target = saved && saved.chapter === chapter.id ? Math.min(saved.page, chapter.pages.length - 1) : 0;
+    const scrollToPage = () => {
+      const node = pageRefs.current[target];
+      if (node) node.scrollIntoView({ block: "start", behavior: "auto" });
+      setSeen(target);
+      setRestored(true);
+      // 页图是 content-visibility:auto + 估算高度占位，图片解码后每页高度会变，
+      // 一次 scrollIntoView 之后落点会被后面几十页的高度回填带偏（实测偏 2 页）。
+      // 用「连续稳定 20 帧才算落定」的对齐循环把位置钉住，最多持续 6 秒。
+      if (!node) return;
+      const deadline = performance.now() + 6000;
+      let stable = 0;
+      const align = () => {
+        if (performance.now() > deadline) return;
+        const offset = node.getBoundingClientRect().top - 64;
+        if (Math.abs(offset) > 8) {
+          stable = 0;
+          node.scrollIntoView({ block: "start", behavior: "auto" });
+        } else {
+          stable += 1;
+        }
+        if (stable < 20) window.requestAnimationFrame(align);
+      };
+      window.requestAnimationFrame(align);
+    };
+    // 首图还没解码时页面高度不准，用 requestAnimationFrame 等一帧再定位。
+    const raf = window.requestAnimationFrame(() => window.requestAnimationFrame(scrollToPage));
+    return () => window.cancelAnimationFrame(raf);
+  }, [chapter.id, chapter.pages.length, series.id]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -50,6 +98,34 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  // 记录当前读到的页：以视口顶部往下 1/3 处命中的那一页为准，写回 localStorage。
+  useEffect(() => {
+    if (!restored) return;
+    let frame = 0;
+    const pick = () => {
+      frame = 0;
+      const line = window.innerHeight / 3;
+      let current = 0;
+      for (let cursor = 0; cursor < pageRefs.current.length; cursor += 1) {
+        const node = pageRefs.current[cursor];
+        if (!node) continue;
+        if (node.getBoundingClientRect().top <= line) current = cursor;
+        else break;
+      }
+      setSeen(current);
+      saveResume(series.id, chapter.id, current);
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(pick);
+    };
+    pick();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [chapter.id, restored, series.id]);
 
   // 预取下一卷首图：读者读到底部按方向键时，新卷第一页已经在缓存里。
   const nextFirst = series.chapters[index + 1]?.pages[0];
@@ -73,6 +149,8 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [next, onChapter, previous]);
 
+  const total = chapter.pages.length;
+
   return (
     <div className="min-h-full">
       <div className="sticky top-0 z-20 backdrop-blur-md bg-[#171717]/90 border-b border-black/40">
@@ -88,7 +166,7 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">{series.title}</div>
             <div className="truncate text-xs text-ink-400">
-              {chapter.title} · {chapter.pages.length} 页 · {Math.round(progress * 100)}%
+              {chapter.title} · {seen + 1}/{total} 页 · {Math.round(((seen + 1) / total) * 100)}%
             </div>
           </div>
           <div className="hidden items-center gap-1 sm:flex">
@@ -122,9 +200,12 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
           {chapter.pages.map((page, position) => (
             <div
               key={page}
+              ref={(node) => {
+                pageRefs.current[position] = node;
+              }}
               // 一集动辄三百多页，content-visibility 让浏览器跳过视口外页面的排版与绘制，
               // 长章节首屏只排前几页；contain-intrinsic-size 按页图常见的 1200:2200 比例先占位（宽屏封顶 1362px、窄屏随宽度缩放），滚动条不会跳。
-              style={{ contentVisibility: "auto", containIntrinsicSize: "auto min(1362px, 183vw)" }}
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto min(1362px, 183vw)", scrollMarginTop: "64px" }}
             >
               <img
                 src={page}

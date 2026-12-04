@@ -4,10 +4,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/copy-media.mjs",
+    "build": "node scripts/build-search-shards.mjs && node scripts/rewrite-media-urls.mjs && tsc --noEmit && vite build",
+    "shards": "node scripts/build-search-shards.mjs",
     "preview": "wrangler pages dev dist",
     "deploy": "wrangler pages deploy dist --project-name moji --branch main",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "media:local": "node scripts/copy-media.mjs",
+    "build:local": "node scripts/build-search-shards.mjs && tsc --noEmit && vite build && node scripts/copy-media.mjs",
+    "media:urls": "node scripts/rewrite-media-urls.mjs"
   },
   "dependencies": {
     "altcha": "^3.8.0",

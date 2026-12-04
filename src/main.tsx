@@ -3,9 +3,10 @@ import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AtSign, BookOpen, ChevronRight, Gift, ImageOff, Inbox, Loader2, PanelLeft, Search, X } from "lucide-react";
-import { coverUrl, detail, loadFallback, loadReadable, localSearch, search, sourceLabel, trending } from "./data";
-import type { Catalog, Entry, Readable, ReadableSeries } from "./data";
+import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
+import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
+import { MangaReader, loadMdResume } from "./MangaReader";
 import { RequestView } from "./Request";
 import { InboxView } from "./Inbox";
 import { AliasesView } from "./Aliases";
@@ -18,6 +19,7 @@ type Route =
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
+  | { view: "search"; term: string }
   | { view: "series"; id: string }
   | { view: "read"; id: string; chapter: string };
 
@@ -26,6 +28,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
+  if (parts[0] === "search") return { view: "search", term: decodeURIComponent(parts.slice(1).join("/") || "") };
   if (parts[0] === "series" && parts[1]) return { view: "series", id: decodeURIComponent(parts[1]) };
   if (parts[0] === "read" && parts[1])
     return { view: "read", id: decodeURIComponent(parts[1]), chapter: decodeURIComponent(parts[2] ?? "") };
@@ -39,10 +42,11 @@ const navigate = (path: string) => {
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
   const [readable, setReadable] = useState<Readable | null>(null);
-  const [fallback, setFallback] = useState<Catalog | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [term, setTerm] = useState("");
+  const [query, setQuery] = useState(() => {
+    const initial = parseRoute(window.location.hash);
+    return initial.view === "search" ? initial.term : "";
+  });
   const [hits, setHits] = useState<Entry[]>([]);
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
@@ -57,25 +61,68 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // ⌘K / Ctrl+K 聚焦搜索框，Esc 收起焦点 —— 对齐 chatgpt.com 的键盘习惯。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        const next = parseRoute(window.location.hash);
+        if (next.view !== "home" && next.view !== "search") navigate("/");
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-moji-search]")?.focus());
+        return;
+      }
+      if (event.key === "Escape" && document.activeElement instanceof HTMLInputElement) {
+        document.activeElement.blur();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     loadReadable()
       .then((next) => alive && setReadable(next))
       .catch(() => alive && setError("数据加载失败，请刷新页面重试。"));
+    // 热门榜优先走 /api/trending；D1 配额耗尽时退回静态 /search/hot.json（排除可读作品的真实热度前 200）。
     trending(12).then((items) => {
       if (!alive) return;
-      if (items) setHot(items);
-      else loadFallback().then((catalog) => alive && setFallback(catalog)).catch(() => undefined);
+      if (items) {
+        rememberEntries(items);
+        setHot(items.slice(0, 12));
+        return;
+      }
+      loadHot()
+        .then((all) => alive && setHot(all.slice(0, 12)))
+        .catch(() => undefined);
     });
     return () => {
       alive = false;
     };
   }, []);
 
+  // 搜索词进 URL（#/search/<词>），刷新、分享、后退都能还原结果。
+  const [term, setTerm] = useState(() => {
+    const initial = parseRoute(window.location.hash);
+    return initial.view === "search" ? initial.term : "";
+  });
+
+  // 输入框跟着路由走：点「新搜索」、后退回搜索页时同步回填。
   useEffect(() => {
-    const id = window.setTimeout(() => setTerm(query.trim()), 160);
-    return () => window.clearTimeout(id);
-  }, [query]);
+    const next = route.view === "search" ? route.term : "";
+    setQuery(next);
+    setTerm(next);
+  }, [route]);
+
+  const submitSearch = useCallback(
+    (next: string) => {
+      const value = next.trim();
+      setQuery(value);
+      setTerm(value);
+      if (value) navigate(`/search/${encodeURIComponent(value)}`);
+    },
+    [],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -83,14 +130,22 @@ export function App() {
       setHits([]);
       return;
     }
+    // 搜索优先 /api/search（D1 / Supabase rpc）；不可用时走静态分片 + 词索引
+    // （/search/<首字符>.json + /search/words/<字母>.json），覆盖全部十万部目录，
+    // 而且能命中标题中段和跨桶的词，不是只搜 catalog-lite 的前 2 万条。
     search(term, 40).then((items) => {
       if (!alive) return;
       if (items) {
+        rememberEntries(items);
         setHits(items);
         return;
       }
-      loadFallback()
-        .then((catalog) => alive && setHits(localSearch(catalog, term, 40)))
+      localSearchWords(term, 40)
+        .then((entries) => {
+          if (!alive) return;
+          setHits(entries);
+          rememberEntries(entries);
+        })
         .catch(() => alive && setHits([]));
     });
     return () => {
@@ -131,6 +186,16 @@ export function App() {
         />
       );
     }
+    // 非本地扫描作品：走 Weeb Central 在线试读，页图由 /api/md/img/* 代理。
+    return (
+      <MangaReader
+        seriesId={route.id}
+        seriesTitle={lookupEntry(route.id)?.[1] ?? ""}
+        chapterId={route.chapter}
+        onBack={() => navigate(`/series/${encodeURIComponent(route.id)}`)}
+        onChapter={(id) => navigate(`/read/${encodeURIComponent(route.id)}/${encodeURIComponent(id)}`)}
+      />
+    );
   }
 
   return (
@@ -174,7 +239,6 @@ export function App() {
           ) : route.view === "series" ? (
             <SeriesView
               id={route.id}
-              fallback={fallback}
               series={readableById.get(route.id)}
               onRead={(chapter) => navigate(`/read/${encodeURIComponent(route.id)}/${encodeURIComponent(chapter)}`)}
             />
@@ -183,6 +247,7 @@ export function App() {
               readable={readable}
               query={query}
               onQuery={setQuery}
+              onSubmit={submitSearch}
               term={term}
               hits={hits}
               hot={hot}
@@ -214,6 +279,14 @@ function Rail({
   onAliases: () => void;
   onPick: (id: string) => void;
 }) {
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? readable.series.filter((series) => {
+        const author = (series as { author?: string }).author ?? "";
+        return series.title.toLowerCase().includes(needle) || author.toLowerCase().includes(needle);
+      })
+    : readable.series;
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onClose} aria-hidden />}
@@ -273,7 +346,31 @@ function Rail({
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读精读</div>
-          {readable.series.map((series) => (
+          <div className="mb-1 px-1">
+            <div className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1.5 focus-within:bg-white/10">
+              <Search size={13} className="shrink-0 text-ink-400" />
+              <input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder="筛选作品或作者"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-100 outline-none placeholder:text-ink-400"
+                spellCheck={false}
+                autoComplete="off"
+              />
+              {filter ? (
+                <button
+                  type="button"
+                  onClick={() => setFilter("")}
+                  className="shrink-0 text-ink-400 hover:text-ink-100"
+                  aria-label="清空筛选"
+                >
+                  <X size={12} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {shown.length === 0 ? <div className="px-2 py-2 text-[12px] text-ink-400">没有匹配的作品</div> : null}
+          {shown.map((series) => (
             <button
               key={series.id}
               type="button"
@@ -288,6 +385,7 @@ function Rail({
 
         <div className="border-t border-white/5 px-3 py-3 text-[11px] leading-relaxed text-ink-400">
           已索引十万部作品 · {readable.series.length} 部可读扫描
+          {needle ? "（筛出 " + shown.length + " 部）" : null}
         </div>
       </aside>
     </>
@@ -297,10 +395,12 @@ function Rail({
 function Composer({
   value,
   onChange,
+  onSubmit,
   placeholder,
 }: {
   value: string;
   onChange: (next: string) => void;
+  onSubmit: (next: string) => void;
   placeholder: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -313,13 +413,26 @@ function Composer({
         ref={ref}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && value.trim()) {
+            event.preventDefault();
+            onSubmit(value);
+          }
+        }}
         placeholder={placeholder}
+        data-moji-search
         className="min-h-6 flex-1 bg-transparent text-[15px] leading-6 text-ink-100 outline-none placeholder:text-ink-400"
         autoComplete="off"
         spellCheck={false}
       />
+      {!value.trim() && (
+        <kbd className="hidden shrink-0 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-ink-400 sm:block">
+          ⌘K
+        </kbd>
+      )}
       <button
         type="button"
+        onClick={() => onSubmit(value)}
         disabled={!value.trim()}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-950 transition disabled:bg-ink-600 disabled:text-ink-400"
         aria-label="搜索"
@@ -334,6 +447,7 @@ function Home({
   readable,
   query,
   onQuery,
+  onSubmit,
   term,
   hits,
   hot,
@@ -342,17 +456,33 @@ function Home({
   readable: Readable;
   query: string;
   onQuery: (next: string) => void;
+  onSubmit: (next: string) => void;
   term: string;
   hits: Entry[];
   hot: Entry[];
   onPick: (id: string) => void;
 }) {
+  const [showAllReadable, setShowAllReadable] = useState(false);
   const readableMatches = term
     ? readable.series.filter((item) => {
         const needle = term.toLowerCase();
         return item.title.toLowerCase().includes(needle) || (item.author ?? "").toLowerCase().includes(needle);
       })
     : [];
+  // 可读作品在 D1 里也有一条目记录（用来被搜到），这里把它们从元数据结果里剔掉，避免同一部作品出现两次。
+  const readableIds = new Set(readableMatches.map((item) => item.id));
+  const metadataHits = hits.filter((entry) => !readableIds.has(entry[0]));
+  // 继续阅读：从 localStorage 里挑出有进度的作品，按「读到第几页」排前面，对齐 chatgpt 的「最近」区
+  const resuming = readable.series
+    .map((series) => {
+      const saved = loadResume(series.id);
+      if (!saved) return null;
+      const chapter = series.chapters.find((item) => item.id === saved.chapter);
+      if (!chapter) return null;
+      return { series, chapter, page: saved.page, total: chapter.pages.length };
+    })
+    .filter((item): item is { series: ReadableSeries; chapter: ReadableSeries["chapters"][number]; page: number; total: number } => item !== null)
+    .slice(0, 4);
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16">
       {!term ? (
@@ -360,14 +490,17 @@ function Home({
           <h1 className="mb-1 text-center text-[28px] font-semibold tracking-tight text-ink-100">墨页</h1>
           <p className="mb-7 text-center text-sm text-ink-400">十万册漫画目录，随手可查；{readable.series.length} 部开源作品可逐页翻阅。</p>
           <div className="w-full">
-            <Composer value={query} onChange={onQuery} placeholder="搜索作品标题，例如 one piece" />
+            <Composer value={query} onChange={onQuery} onSubmit={onSubmit} placeholder="搜索作品标题，例如 one piece" />
           </div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {SUGGESTIONS.map((item) => (
               <button
                 key={item}
                 type="button"
-                onClick={() => onQuery(item)}
+                onClick={() => {
+                  onQuery(item);
+                  onSubmit(item);
+                }}
                 className="rounded-full border border-white/10 px-3 py-1.5 text-[13px] text-ink-300 transition hover:bg-white/10"
               >
                 {item}
@@ -377,9 +510,11 @@ function Home({
         </div>
       ) : (
         <div className="sticky top-0 z-10 -mx-4 bg-ink-800/95 px-4 pb-3 pt-4 backdrop-blur-md">
-          <Composer value={query} onChange={onQuery} placeholder="搜索作品标题" />
+          <Composer value={query} onChange={onQuery} onSubmit={onSubmit} placeholder="搜索作品标题" />
           <div className="mt-2 px-1 text-xs text-ink-400">
-            {readableMatches.length + hits.length > 0 ? `找到 ${readableMatches.length + hits.length} 条匹配` : "没有匹配的作品，换个关键词试试"}
+            {readableMatches.length + metadataHits.length > 0
+              ? `找到 ${readableMatches.length + metadataHits.length} 条匹配`
+              : "没有匹配的作品，换个关键词试试"}
           </div>
         </div>
       )}
@@ -411,15 +546,48 @@ function Home({
               ))}
             </div>
           )}
-          {hits.map((entry) => (
+          {metadataHits.map((entry) => (
             <ResultRow key={entry[0]} entry={entry} onPick={onPick} />
           ))}
         </div>
       ) : (
         <>
-          <Section title="可读精读">
+          {resuming.length > 0 && (
+            <Section title="继续阅读">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {resuming.map((item) => (
+                  <button
+                    key={item.series.id}
+                    type="button"
+                    onClick={() => onPick(item.series.id)}
+                    className="row flex items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-2 py-2 text-left"
+                  >
+                    <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-ink-750">
+                      <Artwork src={item.series.cover} alt={item.series.title} className="h-full w-full object-cover" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] text-ink-100">{item.series.title}</div>
+                      <div className="truncate text-[11px] text-ink-400">
+                        {item.chapter.title} · 第 {item.page + 1}/{item.total} 页
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="shrink-0 text-ink-400" />
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
+          <Section title="可读精读" aside={readable.series.length > 12 ? (
+            <button
+              type="button"
+              onClick={() => setShowAllReadable((prev) => !prev)}
+              className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
+            >
+              {showAllReadable ? "收起" : `全部 ${readable.series.length} 部`}
+            </button>
+          ) : null}>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {readable.series.map((series) => (
+              {(showAllReadable ? readable.series : readable.series.slice(0, 12)).map((series) => (
                 <button
                   key={series.id}
                   type="button"
@@ -461,10 +629,13 @@ function Home({
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="mt-8">
-      <h2 className="mb-3 px-1 text-[13px] font-medium text-ink-300">{title}</h2>
+      <div className="mb-3 flex items-center justify-between px-1">
+        <h2 className="text-[13px] font-medium text-ink-300">{title}</h2>
+        {aside}
+      </div>
       {children}
     </section>
   );
@@ -484,7 +655,7 @@ function ResultRow({ entry, onPick }: { entry: Entry; onPick: (id: string) => vo
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] text-ink-100">{title}</div>
         <div className="truncate text-[11px] text-ink-400">
-          {[year ? `${year} 年` : null, sourceLabel(source), popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
+          {[year ? `${year} 年` : null, sourceLabel(source), source === "readable" ? "可逐页阅读" : popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
             .filter(Boolean)
             .join(" · ")}
         </div>
@@ -508,39 +679,76 @@ function Artwork({ src, alt, className }: { src: string | null; alt: string; cla
 
 function SeriesView({
   id,
-  fallback,
   series,
   onRead,
 }: {
   id: string;
-  fallback: Catalog | null;
   series: ReadableSeries | undefined;
   onRead: (chapter: string) => void;
 }) {
   const [record, setRecord] = useState<Record<string, unknown> | null>(null);
+  // 非本地扫描作品：去在线源（Weeb Central）反查可读章节，命中就能在线试读。
+  const [md, setMd] = useState<MdSeries | null>(null);
+  const [mdTried, setMdTried] = useState(false);
+  // 目录条目按需加载：首页不再预拉整份 catalog-lite（467 KB），只有真的打开一部
+  // 没有可读正文的作品时才去取一次，同一会话内复用。
+  const [entry, setEntry] = useState<Entry | null>(() => lookupEntry(id) ?? null);
 
   useEffect(() => {
     let alive = true;
-    detail(id).then((next) => alive && setRecord(next));
+    setEntry(lookupEntry(id) ?? null);
+    detail(id).then((next) => {
+      if (!alive) return;
+      setRecord(next);
+      if (next || series) return;
+      loadFallback()
+        .then((catalog) => {
+          if (alive) setEntry(catalog.items.find((item) => item[0] === id) ?? null);
+        })
+        .catch(() => undefined);
+    });
     return () => {
       alive = false;
     };
-  }, [id]);
-
-  const entry = fallback?.items.find((item) => item[0] === id);
+  }, [id, series]);
   const title = series?.title ?? (record?.title as string | undefined) ?? entry?.[1] ?? id;
-  const cover = series?.cover ?? (record?.cover ? coverUrl(String(record.cover)) : entry?.[4] ? coverUrl(entry[4]) : null);
+
+  useEffect(() => {
+    if (series) return;
+    let alive = true;
+    setMd(null);
+    setMdTried(false);
+    mdFind(id, title)
+      .then((next) => {
+        if (!alive) return;
+        setMd(next);
+        setMdTried(true);
+      })
+      .catch(() => alive && setMdTried(true));
+    return () => {
+      alive = false;
+    };
+  }, [id, series, title]);
+  const cover =
+    series?.cover ??
+    (record?.cover ? coverUrl(String(record.cover)) : entry?.[4] ? coverUrl(entry[4]) : null) ??
+    md?.cover ??
+    null;
   const year = (record?.year as number | undefined) ?? entry?.[2] ?? 0;
   const popularity = (record?.popularity as number | undefined) ?? entry?.[3] ?? 0;
   const source = (record?.source as string | undefined) ?? entry?.[5] ?? "kitsu";
   const chapters = series?.chapters.length ?? 0;
-  const resumeChapter = series
+  // 续读提示带上读到的页码：Reader 打开该卷后会自己滚回这一页。
+  const resume = series
     ? (() => {
         const saved = loadResume(series.id);
         if (!saved) return null;
-        const found = series.chapters.findIndex((chapter) => chapter.id === saved);
-        // 读完最后一卷就不再提示续读
-        return found >= 0 && found < series.chapters.length - 1 ? series.chapters[found]! : null;
+        const found = series.chapters.findIndex((chapter) => chapter.id === saved.chapter);
+        if (found < 0) return null;
+        const chapter = series.chapters[found]!;
+        // 读完最后一卷最后一页就不再提示续读
+        const atEnd = found === series.chapters.length - 1 && saved.page >= chapter.pages.length - 1;
+        return atEnd ? null : { chapter, page: saved.page };
       })()
     : null;
   const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0) ?? 0;
@@ -558,27 +766,36 @@ function SeriesView({
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold leading-snug text-ink-100">{title}</h1>
           <div className="mt-1.5 text-xs text-ink-400">
-            {[year ? `${year} 年` : null, series ? null : sourceLabel(source), popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
+            {[
+              year ? `${year} 年` : null,
+              series ? null : sourceLabel(source),
+              // 可读作品的 popularity 是「10 万 + 页数」的占位值，不是真实热度，别显示
+              series ? null : popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </div>
           {series ? (
             <div className="mt-3 text-[13px] leading-relaxed text-ink-300">{series.summary}</div>
+          ) : md ? (
+            <div className="mt-3 text-[13px] leading-relaxed text-ink-300">
+              在线试读：共 {md.total} 话（{mdLangLabel(md.chapters[0]!.lang)}），页图由墨页代理直出，可在页内直接翻页。
+            </div>
           ) : (
             <div className="mt-3 text-[13px] leading-relaxed text-ink-400">
-              这部作品只有元数据，暂未收录页图。可先搜索其他可读作品。
+              {mdTried ? "这部作品暂时找不到可试读的在线章节，可先搜索其他作品。" : "正在查找可试读的在线章节…"}
             </div>
           )}
           {series && (
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => onRead((resumeChapter ?? series.chapters[0]!).id)}
+                onClick={() => onRead((resume?.chapter ?? series.chapters[0]!).id)}
                 className="rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white"
               >
-                {resumeChapter ? `续读 ${resumeChapter.title}` : "从第一集开始阅读"}
+                {resume ? `续读 ${resume.chapter.title} · 第 ${resume.page + 1} 页` : "从第一集开始阅读"}
               </button>
-              {resumeChapter && (
+              {resume && (
                 <button
                   type="button"
                   onClick={() => onRead(series.chapters[0]!.id)}
@@ -589,8 +806,39 @@ function SeriesView({
               )}
             </div>
           )}
+          {!series && md && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = loadMdResume(id);
+                  const target =
+                    saved && md.chapters.some((row) => row.id === saved.chapter) ? saved.chapter : md.chapters[0]!.id;
+                  onRead(target);
+                }}
+                className="rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white"
+              >
+                {(() => {
+                  const saved = loadMdResume(id);
+                  if (!saved) return "在线阅读第一话";
+                  const found = md.chapters.findIndex((row) => row.id === saved.chapter);
+                  if (found < 0) return "在线阅读第一话";
+                  return `续读第 ${md.chapters[found]!.chapter ?? found + 1} 话 · 第 ${saved.page + 1} 页`;
+                })()}
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {!series && md && (
+        <div className="mt-6 flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2 text-[12px] text-ink-400">
+          <span>{md.author || "未知作者"}</span>
+          <span>·</span>
+          <span>Weeb Central</span>
+          <span className="ml-auto">{md.total} 话 · 在线</span>
+        </div>
+      )}
 
       {series && (
         <div className="mt-6 flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2 text-[12px] text-ink-400">
@@ -627,6 +875,32 @@ function SeriesView({
                 <span className="w-9 shrink-0 text-ink-400">{String(index + 1).padStart(2, "0")}</span>
                 <span className="min-w-0 flex-1 truncate text-ink-100">{chapter.title}</span>
                 <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages.length} 页</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {!series && md && (
+        <Section title={`在线目录 · ${md.total} 话`}>
+          <div className="space-y-0.5">
+            {md.chapters.map((chapter, index) => (
+              <button
+                key={chapter.id}
+                type="button"
+                onClick={() => onRead(chapter.id)}
+                className="row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-[13px]"
+              >
+                <span className="w-9 shrink-0 text-ink-400">{String(index + 1).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1 truncate text-ink-100">
+                  {[chapter.volume ? `第 ${chapter.volume} 卷` : null, chapter.chapter ? `第 ${chapter.chapter} 话` : null, chapter.title]
+                    .filter(Boolean)
+                    .join(" · ") || `第 ${index + 1} 话`}
+                </span>
+                <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-[10px] text-ink-400">
+                  {mdLangLabel(chapter.lang)}
+                </span>
+                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages} 页</span>
               </button>
             ))}
           </div>
