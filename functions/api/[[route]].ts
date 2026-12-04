@@ -404,6 +404,19 @@ const mwSnapshot = async (context: Context): Promise<MwSnapshot | null> =>
 // 完全同名 / 前缀 / 包含 / 字符多重集（同字异序）逐级降分，作者命中排最后。
 // 画集/同人/汉化/番外 这类衍生条目：标题里出现就降权，避免压过正传。
 const DERIVATIVE = /原画集|画集|设定集|同人|汉化|番外|短篇|合集|总集篇|公式书|外传/;
+// 标题以方括号开头的基本都是汉化组/社团命名的同人本（`[5t5汉化][Accel Art] …`）。
+const BRACKETED = /^\s*[\[【]/;
+
+// 同人本/衍生作的统一降权：顿号串多个 CP 或场景、带 × 配对、标题长到不像书名。
+// 本地快照与上游结果都要过这一层，否则「海贼王喜欢肛交、足交的乌塔」会排到剧场版前面。
+const noisePenalty = (query: string, candidate: string): number => {
+  if (candidate.toLowerCase() === query.toLowerCase()) return 0;
+  let penalty = 0;
+  if (DERIVATIVE.test(candidate)) penalty += 2;
+  if (/、|×|✕/.test(candidate)) penalty += 3;
+  if (candidate.length > query.length * 2 + 6) penalty += 3;
+  return penalty;
+};
 
 const mwLocalSearch = async (context: Context, query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
   const needle = query.trim().toLowerCase();
@@ -423,6 +436,10 @@ const mwLocalSearch = async (context: Context, query: string, limit: number): Pr
     else if (item.author && item.author.toLowerCase().includes(needle)) score = 4;
     // 衍生品降权：搜「灌篮高手」时原画集、同人本、汉化组改图不该压过正传。
     if (score < 9 && DERIVATIVE.test(item.title) && item.title.toLowerCase() !== needle) score += 2;
+    // 同人本特征：顿号串多个 CP/场景、带 × 的配对、或标题长到不像书名
+    // （「海贼王喜欢肛交、足交的乌塔(海贼王)」这类）。降权而不是丢弃，
+    // 用户真搜这些词时它们仍会出现。
+    if (score < 9) score += noisePenalty(query, item.title);
     if (score < 9) scored.push({ item, score });
   }
   // 同分时优先标题更短、更接近查询长度的：搜「灌篮高手」时
@@ -480,10 +497,26 @@ const search = async (context: Context, raw: string, limit: number) => {
   const mwPromise = mwTerm
     ? Promise.all([
         mwLocalSearch(context, mwTerm, Math.min(16, limit)).catch(() => []),
-        mwEntries(mwTerm, Math.min(12, limit)).catch(() => []),
+        // 查询词本身不含衍生标记时，上游结果里的同人/画集一律不进搜索结果：
+        // 搜「我的英雄学院」不该给出四本 H 同人本当结果。
+        mwEntries(mwTerm, Math.min(12, limit)).then((list) =>
+          DERIVATIVE.test(mwTerm) ? list : list.filter((entry) => !DERIVATIVE.test(entry[1]) && !BRACKETED.test(entry[1])),
+        ).catch(() => []),
       ]).then(([local, remote]) => {
         const seen = new Set<string>();
-        return [...local, ...remote].filter((entry) => (seen.has(entry[0]) ? false : (seen.add(entry[0]), true)));
+        const merged = [...local, ...remote].filter((entry) => (seen.has(entry[0]) ? false : (seen.add(entry[0]), true)));
+        // 上游搜索是「相关度 + 热度」，正传常被画集/同人挤到后面（搜「灌篮高手」时
+        // 「全国大赛篇」排在正传前）。这里按 mwScore 重排一遍，同分保持原顺序。
+        // 同分时短的排前面：搜「灌篮高手」正传要压过「…全国大赛篇(全彩版本)」。
+        return merged
+          .map((entry, order) => ({ entry, order, score: mwScore(mwTerm, entry[1]) + noisePenalty(mwTerm, entry[1]) }))
+          .sort(
+            (a, b) =>
+              a.score - b.score ||
+              Math.abs(a.entry[1].length - mwTerm.length) - Math.abs(b.entry[1].length - mwTerm.length) ||
+              a.order - b.order,
+          )
+          .map(({ entry }) => entry);
       })
     : Promise.resolve([]);
   const api = rest(context.env);
@@ -1582,7 +1615,9 @@ app.get("/md/find", async (context) => {
       // 前缀匹配因此不限长度；靠 exact > 前缀 > 包含 的打分把正传排到前面。
       const prefix = value.startsWith(title);
       const contained = value.includes(title) && value.length <= title.length + 6 && !/[\[【(（]/.test(value);
-      return exact || prefix || contained;
+      // 同字异序也要留：「欺妻复欺妻」→「欺妻复妻欺」是同一部，字序被改过。
+      const reordered = charOverlap(title, value) >= 0.999 && value.length <= title.length + 2;
+      return exact || prefix || contained || reordered;
     };
     const keep = (candidate: string) => DERIVATIVE.test(candidate) === wantsDerivative && likeMain(candidate);
     const merged = [...localHits, ...ranked.filter((item) => !seenLocal.has(item.id))].filter((item) =>
