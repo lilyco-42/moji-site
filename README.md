@@ -18,13 +18,15 @@
 | `src/Inbox.tsx` | 收件箱页，读 `/api/inbox` |
 | `mail/index.js` | Email Worker：真实来信落 R2 + 转发 |
 | `tools/mail.py` | Email Routing 别名 CLI |
-| `scripts/copy-media.mjs` | 把 `media/` 硬链到 `dist/`，让派生 AVIF 直接随 Pages 发布 |
+| `scripts/rewrite-media-urls.mjs` | 构建时把 catalog / readable 里的 `/pages/**`、`/covers/**` 改写成媒体域绝对地址（幂等） |
+| `scripts/copy-media.mjs` | 仅本机预览用：把 `media/` 硬链到 `dist/`（`npm run media:local`） |
+| `scripts/deploy-from-actions.sh` | 拉 GitHub Actions 的 `dist` 产物，用本机 wrangler 登录态发布 |
 | `scripts/build-search-shards.mjs` | 把 10.8 万条目录切成按首字符分桶的 `public/search/*.json`，给 Functions 挂掉时兜底；顺手把 `readable.json` 里新加入的可读作品补进分片 |
 | `supabase/migrations/` | Postgres 版 schema（目录只读 + 许愿落库 + 检索函数），双后端共用字段名 |
 | `pages-proxy/index.js` | Worker：`moji.lilyco42.top/*` 反代到 `moji-1cx.pages.dev` |
 | `media-worker/index.js` | Worker：`media.lilyco42.top/*` 给 R2 桶加 Cache API 缓存与 Range 支持 |
-| `media/pages/**` | 5,027 页 AVIF 派生页图（4 部作品，随 Pages 发布） |
-| `media/covers/**` | 2,000 张 AVIF 派生封面 |
+| `media/pages/**` | 5,027 页 AVIF 派生页图（4 部作品，已上传 R2，不再进部署包） |
+| `media/covers/**` | 2,109 张 AVIF 派生封面（已上传 R2） |
 
 ## 数据
 
@@ -49,17 +51,26 @@
 - 结论：D1 执行一条检索约 60 ms（前缀）/ 220 ms（中段），端到端 1.2–1.7 s 里 96% 是边缘固定成本；本地 Postgres 服务端 0.63 ms 中位、导入 0.45 s、建索引 0.95 s、整库 49 MB。详见 manga-api 的 `docs/benchmark.md` 第 11 节。
 ## 构建与部署
 
+媒体资产（7,136 个 AVIF，约 276 MB）全部托管在 R2 桶 `moji-pages`，由 `https://media.lilyco42.top` 分发；
+`public/readable.json` 与 `public/catalog*.json` 里的站内路径在构建时由 `scripts/rewrite-media-urls.mjs`
+统一改写成媒体域绝对地址，`public/_redirects` 再把旧的 `/pages/*`、`/covers/*` 301 过去。
+所以 `dist` 只有约 24 MB / 84 个文件，媒体不再进部署包（详见 `docs/media-and-deploy.md`）。
+
 ```bash
-npm install
-npm run build        # build-search-shards + tsc --noEmit + vite build + copy-media
-npm run deploy       # wrangler pages deploy dist --project-name moji
+npm ci
+npm run build          # shards + 媒体域改写 + tsc --noEmit + vite build
+npm run media:local    # 仅本机预览：把 media/ 硬链进 dist
+npm run deploy         # wrangler pages deploy dist --project-name moji
 ```
 
-`npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
+部署走 GitHub Actions（`.github/workflows/deploy.yml`）：push 到 `main` 触发，`build` job 产出并归档
+`dist` 产物；仓库配了 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 时 `deploy` job 自动推 Pages。
+token 未配时用本机登录态发布 Actions 产物：`scripts/deploy-from-actions.sh [run-id]`。
 
-另外 25,069 页（Skin Horse 5253、Rice Boy 440、Order of Tales 744、Vattu 1280、3rd Voice 992、Gaia 947、Jesus and Mo 1336、Bound by Law? 72、Theft! A History of Music 486、Little Nemo in Slumberland 420、Dream of the Rarebit Fiend 820、Thimble Theatre（大力水手）1919–1930 2075、Mickey Mouse 1930（Gottfredson 日报连环画） 153、Bringing Up Father（1919–1924 精装合集） 252、Bécassine（1919–1939 精装相册） 761、Buster Brown（1904–1910 原版合集） 84、Buck Rogers 2430 A.D.（1930–1931 周日版） 72、MSU 漫画艺术收藏（1906–1922 精装连环画） 118、Foxy Grandpa（1902–1908 精装翻翻书与连环画） 51、Tailspin Tommy（1938–1939 周日版） 36、Wash Tubbs（1943–1944 日报三格） 88、The School Ma'am Saga and Other Cowboy Classics（1923–1926 Out Our Way 选辑） 171、Uncle Remus Stories Comics（1908 周日版） 29、Charlie Chaplin’s Comic Capers（1917 整版彩印连环画） 54、All the Funny Folks（1926 报纸漫画角色合集） 58、Mutt and Jeff（1908–1910 日报） 146、Bobby Make-Believe（1915–1917 周日版） 151、Abie the Agent（1914–1921 周日版） 141、Naps of Polly Sleepyhead（1906–1907 周日版） 65、Winnie Winkle the Breadwinner（1925–1934 日报） 62、Harold Teen（1924–1934 日报） 64、Outbursts of Everett True（1905–1909 日报） 494、Old Doc Yak（1912–1917 周日版） 467、Freckles and His Friends（1919–1929 日报） 356、Salesman Sam（1924–1930 周日版） 284、Diary of Snubs, Our Dog（1923–1927 日报） 268、Militant Mary（1323–1928 日报） 271、Newlyweds（1907–1913 日报） 145、Tiny Tads（1907–1910 周日版） 138、Mr. Wad（1911–1922 周日版） 151、Smitty（1933–1938 日报） 429、Old Opie Dilldock（1907–1909 日报） 127、Top O' the Mornin'（1904–1906 周日版） 121、Alice's Adventures in Funnyland（1901–1905 周日版） 150、Mr. Skygack From Mars（1907–1913 日报） 110、Billy Bounce（1901–1909 周日版） 108、Danny Dreamer（1907–1912 周日版） 115、Katzenjammer Kids（1901–1920 周日版） 79、Alphonse and Gaston（1902–1903 周日版） 56、Keeping Up With the Joneses（1913–1915 周日版） 55、Jerry on the Job（1916–1929 日报） 66、Monkeyshines of Marseleen（1907–1914 周日版） 117、Terry and Tacks（1916–1918 周日版） 113、Home Wanted（1913–1914 日报） 97、Flying to Fame（1928 日报） 89、Mamma's Angel Child（1908–1909 周日版） 81、Simon Simple（1904–1906 周日版） 81、The Importance of Mr. Peewee（1903–1904 周日版） 75、Herr Spiegleburger（1903–1906 周日版） 71、Betty（1919–1922 周日版） 70、Uncle Wiggily（1919–1925 周日版） 64、Penny Ante（1916–1917 日报） 64、Those Kids Next Door（1912–1913 周日版） 64、Captain and the Kids（1914–1928 周日版） 59、Various - Horina, Hans（1906–1908 周日版） 187、Various - King, Frank（1909–1917 周日版） 186、Various - Williams, Gluyas（1915–1925 周日版） 183、Various - Goldberg, Rube（1915–1930 周日版） 140、Various - Platinum Age（1898–1905 漫画增刊） 129、Various - Briggs, Clare（1907–1919 周日版） 119、A Few Laughs With the Comic Artists（1903–1908 杂烩页） 104、Lady Bountiful（1902–1904 周日版） 62、Splinters（1911–1912 周日版） 59、Story Page（1905–1909 周日版） 59、Teasers（1904–1906 周日版） 58、Just Dog（1922–1924 日报） 58、Gabe（1911–1912 周日版） 59、Various - Condo, A.D.（1905–1910 日报） 59、Binnacle Jim（1904–1905 日报） 56、Pinhead Pete（1914 日报） 56、You Know Me, Al（1922–1923 日报） 56、Fluffy Ruffles（1907–1909 周日版） 55、Various - Butzin, H. E.（1908–1909 周日版） 55、Uncle Mun（1910–1911 周日版） 55、Madge, The Magician's Daughter（1906–1907 周日版） 52、Nobody Loves A Fat Man（1909 日报） 52、Turr'ble Tales of Kaptin Kiddo（1910–1911 周日版） 52、Oh, Margy!（1925 周日版） 51、Petey（1916–1922 日报） 51、Bill and Budd, the BirdBoys（1909–1910 周日版） 50、Dad in Kidland（1911–1912 周日版） 50、Million Dollar Kid（1907–1908 周日版） 50、Goat Family（1905–1906 周日版） 48、Various - McCay, Winsor（1905–1921 作品集） 43、Various - Gibson, Charles Dana（1898–1918 作品集） 23、Various - Opper, F.（1900–1910 作品集） 29、Various - DeBeck, Billy（1906–1918 作品集） 18、Various - McDougall, Walt（1900–1910 作品集） 35、Various - Brinkley, Nell（1908–1912 作品集） 35、Various - Chicago Tribune Germans（1900 年代德语版） 45、Mrs. Dingle（1907–1908 日报） 35、Little Jimmy（1903–1931 周日版） 41、Miss Lonely（1908 日报） 15、Mike the Messenger（1915–1917 日报） 23、Omnibus Boy（1908–1909 周日版） 20）体积 2,906 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
-`public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
-生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice,gaia,jesus-and-mo,bound-by-law,theft,little-nemo,dream-of-the-rarebit-fiend,popeye,mickey-mouse,bringing-up-father,becassine,buster-brown,buck-rogers,msu-comic-art,foxy-grandpa,tailspin-tommy,wash-tubbs,school-maam,uncle-remus,charlie-chaplin,funny-folks,mutt-and-jeff,bobby-make-believe,abie-the-agent,naps-of-polly-sleepyhead,winnie-winkle,harold-teen,outbursts-of-everett-true,old-doc-yak,freckles-and-his-friends,salesman-sam,diary-of-snubs,militant-mary,newlyweds,tiny-tads,mr-wad,smitty,old-opie-dilldock,top-o-the-mornin,alices-adventures-in-funnyland,mr-skygack-from-mars,billy-bounce,danny-dreamer,katzenjammer-kids,alphonse-and-gaston,keeping-up-with-the-joneses,jerry-on-the-job,monkeyshines-of-marseleen,terry-and-tacks,home-wanted,flying-to-fame,mammas-angel-child,simon-simple,importance-of-mr-peewee,herr-spiegleburger,betty,uncle-wiggily,penny-ante,those-kids-next-door,captain-and-the-kids,various-horina,various-king-frank,various-williams-gluyas,various-goldberg-rube,various-platinum-age,various-briggs-clare,a-few-laughs,lady-bountiful,splinters,story-page,teasers,just-dog,gabe,various-condo,binnacle-jim,pinhead-pete,you-know-me-al,fluffy-ruffles,h-e-butzin,uncle-mun,madge-the-magicians-daughter,nobody-loves-a-fat-man,turrble-tales-of-kaptin-kiddo,oh-margy,petey,bill-and-budd,dad-in-kidland,million-dollar-kid,goat-family,various-mccay,various-gibson,various-opper,various-debeck,various-mcdougall,various-brinkley,various-chicago-tribune-germans,mrs-dingle,little-jimmy,miss-lonely,mike-the-messenger,omnibus-boy`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
+在线试读源：`/api/md/find|series|chapter|img` 优先走 Weeb Central（搜索 → 全章节表 → 页图代理），
+MangaDex 作为兜底。MangaDex 的 `translatedLanguage` 必须是 `^[a-z]{2}(-[a-z]{2})?$`，
+`zh-hans` / `zh-hant` 会被判 400，整条 feed 直接空。
+
 
 ## 邮箱（Cloudflare Email Routing）
 

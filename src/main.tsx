@@ -900,7 +900,7 @@ function SeriesView({
                 <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-[10px] text-ink-400">
                   {mdLangLabel(chapter.lang)}
                 </span>
-                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages} 页</span>
+                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages ? `${chapter.pages} 页` : "在线"}</span>
               </button>
             ))}
           </div>
