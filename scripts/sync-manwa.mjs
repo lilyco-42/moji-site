@@ -13,15 +13,70 @@ const UA =
 const PAGE_SIZE = 100;
 const CONCURRENCY = 4;
 
+// 上游标题里混着命名实体（&ldquo; &mdash; &times; &hellip; …），只解数字实体会让
+// 149 部作品的标题带着 &ldquo; 原样显示。这里把常见的全列上，未知实体原样保留。
+const NAMED = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ldquo: "\u201c",
+  rdquo: "\u201d",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  hellip: "\u2026",
+  middot: "\u00b7",
+  bull: "\u2022",
+  times: "\u00d7",
+  divide: "\u00f7",
+  hearts: "\u2665",
+  Omega: "\u03a9",
+  omega: "\u03c9",
+  alpha: "\u03b1",
+  beta: "\u03b2",
+  deg: "\u00b0",
+  copy: "\u00a9",
+  reg: "\u00ae",
+  trade: "\u2122",
+  larr: "\u2190",
+  rarr: "\u2192",
+  uarr: "\u2191",
+  darr: "\u2193",
+  ne: "\u2260",
+  le: "\u2264",
+  ge: "\u2265",
+  plusmn: "\u00b1",
+  Oslash: "\u00d8",
+  oslash: "\u00f8",
+  ouml: "\u00f6",
+  auml: "\u00e4",
+  Eacute: "\u00c9",
+  eacute: "\u00e9",
+  egrave: "\u00e8",
+  dagger: "\u2020",
+  Dagger: "\u2021",
+  nabla: "\u2207",
+  Aacute: "\u00c1",
+  iacute: "\u00ed",
+  oacute: "\u00f3",
+  uacute: "\u00fa",
+  szlig: "\u00df",
+  ccedil: "\u00e7",
+  ntilde: "\u00f1",
+  frac12: "\u00bd",
+  frac14: "\u00bc",
+  laquo: "\u00ab",
+  raquo: "\u00bb",
+};
+
 const decode = (value) =>
   String(value ?? "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&middot;/g, "·")
+    .replace(/&([a-zA-Z]+);/g, (all, name) => NAMED[name] ?? all)
+    .replace(/&#x([0-9a-f]+);/gi, (_all, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_all, code) => String.fromCodePoint(Number(code)));
 
 const fetchPage = async (page, attempt = 0) => {
@@ -70,7 +125,9 @@ const main = async () => {
         author: decode(row.author ?? "").trim(),
         tags: decode(row.tags ?? "").trim(),
         status: row.status === 1 ? "完结" : "连载",
-        cover: String(row.pic ?? ""),
+        // 上游封面给的是 IP:端口 的 CDN（52.128.238.250:5367）。Cloudflare Workers 的
+        // fetch 会拒掉这类带端口的裸 IP（报 upstream 403），所以统一换成同源的域名 CDN。
+        cover: String(row.pic ?? "").replace(/^https:\/\/(52\.128\.238\.250:5367|38\.246\.114\.12:8067|tu\.mwzu\.cc)/, "https://tu.mhttu.cc"),
       });
     }
   };

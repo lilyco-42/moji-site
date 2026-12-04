@@ -1,7 +1,18 @@
-import { Hono } from "hono";
+import { Hono, type Context as HonoContext } from "hono";
 import { handle } from "hono/cloudflare-pages";
 import { createChallenge, verifySolution } from "altcha-lib";
 import { deriveKey } from "altcha-lib/algorithms/sha";
+import { memoGet, memoOnce, memoSet } from "./_lib/memo";
+import { withEdgeCache } from "./_lib/edge";
+import { fetchWithRetry, isFailure } from "./_lib/upstream";
+import {
+  CATALOG_CACHE_SECONDS,
+  FIND_CHAPTER_BUDGET,
+  FIND_PROBE_CONCURRENCY,
+  FIND_SEARCH_VARIANTS,
+  SEARCH_DB_TIMEOUT_MS,
+  TRENDING_DB_TIMEOUT_MS,
+} from "./_lib/config";
 
 type Bindings = {
   DB: D1Database;
@@ -13,8 +24,9 @@ type Bindings = {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
 };
-type App = Hono<{ Bindings: Bindings }>;
-type Context = Parameters<Parameters<App["post"]>[1]>[0];
+// 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
+// Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
+type Context = HonoContext<{ Bindings: Bindings }>;
 
 const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
 
@@ -31,6 +43,31 @@ const clamp = (value: string | undefined, fallback: number): number => {
 };
 
 const escape = (value: string): string => value.replace(/[%_]/g, (match) => `\\${match}`);
+
+// D1 在额度打满或冷启动时会挂住十几秒，直接把 Worker 拖到 CPU 上限。
+// 超过预算就按失败处理，让上层落到静态分片 —— 用户至少还能搜到东西。
+// D1 熔断：日读额度打满（code 7500）时每个请求都去撞一次墙，白等 1.5 s 再回落。
+// 一旦判定不可用，60 秒内直接走静态分片，不再尝试。
+const DB_DOWN_KEY = "db:down";
+const dbDown = (): boolean => memoGet<boolean>(DB_DOWN_KEY) === true;
+const tripDb = (reason: string): void => {
+  memoSet(DB_DOWN_KEY, true, 60);
+  console.error(JSON.stringify({ at: "db-breaker", open: true, reason: reason.slice(0, 160) }));
+};
+
+const withTimeout = async <T>(task: Promise<T>, ms: number, label: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(label + " timeout")), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
 
 // 首页建议词与常见中文译名先映射到目录里的英文/日文原题，再走检索。
 // 只做精确整词映射，避免把「巨人」这类泛词误判成《进击的巨人》。
@@ -82,13 +119,26 @@ const canonicalQuery = (query: string): string => {
   return mapped ?? trimmed;
 };
 
-const row = (item: Record<string, unknown>) => [
-  item.id,
-  item.title,
-  item.year ?? 0,
-  item.popularity ?? 0,
-  item.cover ?? "",
-  item.source,
+type SeriesRow = {
+  id: string;
+  title: string;
+  year: number | null;
+  popularity: number | null;
+  cover: string | null;
+  source: string;
+};
+
+// 前端约定的定长数组：[id, title, year, popularity, cover, source]。
+// 显式标成元组，避免下游 entry[0] 被推成 unknown 再到处 as string。
+type Row = [string, string, number, number, string, string];
+
+const row = (item: Record<string, unknown>): Row => [
+  String(item.id ?? ""),
+  String(item.title ?? ""),
+  Number(item.year ?? 0),
+  Number(item.popularity ?? 0),
+  String(item.cover ?? ""),
+  String(item.source ?? ""),
 ];
 
 // ---------- 双后端：Supabase / PostgREST（配了才走，否则 D1） ----------
@@ -142,12 +192,19 @@ const restWrite = async (url: string, body: unknown, headers: Record<string, str
 
 type AssetEntry = [string, string, number, number, string, string];
 
+// 分片读一次就挂在 isolate 内存里：a.json 495 KB、cjk.json 1.7 MB，
+// 每次请求都 ASSETS.fetch + JSON.parse 是搜索延迟的主要来源。
 const assetJson = async <T>(context: Context, path: string): Promise<T | null> => {
+  const memoKey = "asset:" + path;
+  const memoized = memoGet<T>(memoKey);
+  if (memoized !== null) return memoized;
   try {
     const url = new URL(path, context.req.url);
     const res = await context.env.ASSETS.fetch(new Request(url.toString(), { cf: { cacheTtl: 86400 } }));
     if (!res.ok) return null;
-    return (await res.json()) as T;
+    const value = (await res.json()) as T;
+    memoSet(memoKey, value, 300);
+    return value;
   } catch (error) {
     console.error("asset fallback failed", path, String(error));
     return null;
@@ -254,8 +311,13 @@ app.get("/health", (context) => {
   return context.json({ ok: true, catalog: api ? "postgres" : "d1" });
 });
 
-app.get("/trending", async (context) => {
+app.get("/trending", (context) => {
   const limit = clamp(context.req.query("limit"), 12);
+  // 热门榜 5 分钟不变，同一 URL 第二次起直接吃边缘缓存。
+  return withEdgeCache(context.req.url, { seconds: 300 }, () => trending(context, limit));
+});
+
+const trending = async (context: Context, limit: number) => {
   // 人气榜只排元数据来源：可读作品的人气值是占位值，不应挤进 Kitsu / MangaDex 的真实热度序列。
   const api = rest(context.env);
   if (api) {
@@ -267,21 +329,29 @@ app.get("/trending", async (context) => {
     if (items) return context.json({ items: items.map(row), backend: "postgres" });
     // Postgres 不可达时静默回落到 D1，站点不因为 Supabase 抖动而白屏。
   }
+  if (dbDown()) {
+    const hot = await assetJson<{ items: AssetEntry[] }>(context, "/search/hot.json");
+    return context.json({ items: (hot?.items ?? []).slice(0, limit), backend: "static" });
+  }
   try {
-    const result = await context.env.DB.prepare(
-      "SELECT id, title, year, popularity, cover, source FROM series WHERE source <> 'readable' ORDER BY popularity DESC LIMIT ?1",
-    )
-      .bind(limit)
-      .all();
+    const result = await withTimeout<D1Result<SeriesRow>>(
+      context.env.DB.prepare(
+        "SELECT id, title, year, popularity, cover, source FROM series WHERE source <> 'readable' ORDER BY popularity DESC LIMIT ?1",
+      )
+        .bind(limit)
+        .all<SeriesRow>(),
+      TRENDING_DB_TIMEOUT_MS,
+      "trending",
+    );
     return context.json({ items: result.results.map(row), backend: "d1" });
   } catch (error) {
     // D1 日读额度打满（code 7500）时不能让首页热门榜变空白：切到静态 hot.json。
-    console.error("trending fell back to static hot list", String(error));
+    tripDb(String(error));
     const hot = await assetJson<{ items: AssetEntry[] }>(context, "/search/hot.json");
     // hot.json 里已经是 [id, title, year, popularity, cover, source] 数组，直接透出。
     return context.json({ items: (hot?.items ?? []).slice(0, limit), backend: "static" });
   }
-});
+};
 
 // 前缀命中优先（人气排序），不足再从 title 中段补齐；可读作品的人气值刻意给高，搜索时排在最前。
 // 目录里的十万部是英文/日文标题，中文关键词（"欺妻复欺妻"）在 D1 / 分片里必然 0 命中，
@@ -289,6 +359,50 @@ app.get("/trending", async (context) => {
 const MW_PREFIX = "mw-";
 const isMwId = (id: string): boolean => id.startsWith(MW_PREFIX);
 const hasCjk = (value: string): boolean => /[\u4e00-\u9fff]/.test(value);
+
+type MwSnapshotItem = { id: number; title: string; author: string; tags: string; status: string; cover: string };
+type MwSnapshot = { generated_at?: string; count: number; items: MwSnapshotItem[] };
+
+// 3 MB 的快照只解析一次，之后挂在 isolate 内存里；边缘缓存负责跨 isolate。
+const mwSnapshot = async (context: Context): Promise<MwSnapshot | null> =>
+  memoOnce<MwSnapshot | null>("mw-snapshot", 600, async () => {
+    const snapshot = await assetJson<MwSnapshot>(context, "/manwa.json");
+    return snapshot && snapshot.items?.length ? snapshot : null;
+  });
+
+// 上游搜索接口只回 20 条、按它自己的相关度排序，长尾作品经常搜不到。
+// 本地快照里有全部 15,188 部的标题与作者，先在这里过一遍：
+// 完全同名 / 前缀 / 包含 / 字符多重集（同字异序）逐级降分，作者命中排最后。
+const mwLocalSearch = async (context: Context, query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
+  const needle = query.trim().toLowerCase();
+  if (needle.length < 2) return [];
+  const snapshot = await mwSnapshot(context);
+  if (!snapshot) return [];
+  const cjk = hasCjk(query);
+  const scored: { item: MwSnapshotItem; score: number }[] = [];
+  for (const item of snapshot.items) {
+    const title = item.title.toLowerCase();
+    let score = 9;
+    if (title === needle) score = 0;
+    else if (title.startsWith(needle)) score = 1;
+    else if (title.includes(needle)) score = 2;
+    else if (cjk && charOverlap(query, item.title) >= 0.999) score = 1;
+    else if (cjk && charOverlap(query, item.title) >= 0.75) score = 3;
+    else if (item.author && item.author.toLowerCase().includes(needle)) score = 4;
+    if (score < 9) scored.push({ item, score });
+  }
+  scored.sort((a, b) => a.score - b.score || a.item.id - b.item.id);
+  return scored.slice(0, limit).map(({ item }) =>
+    row({
+      id: MW_PREFIX + item.id,
+      title: item.title,
+      year: 0,
+      popularity: 0,
+      cover: mwCoverProxy(item.cover),
+      source: "manwa",
+    }),
+  );
+};
 
 const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
   const hits = await mwSearch(query);
@@ -310,15 +424,31 @@ const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeo
     );
 };
 
-app.get("/search", async (context) => {
+app.get("/search", (context) => {
   const raw = (context.req.query("q") ?? "").trim();
-  const query = canonicalQuery(raw);
   const limit = clamp(context.req.query("limit"), 24);
+  // 同一个查询 2 分钟内结果稳定：命中边缘缓存后不再回源、不再查 D1、不再解分片。
+  // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
+  return withEdgeCache(context.req.url, { seconds: 120 }, () => search(context, raw, limit));
+});
+
+const search = async (context: Context, raw: string, limit: number) => {
+  const query = canonicalQuery(raw);
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
   // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。
   const mwTerm = hasCjk(raw) ? raw : hasCjk(query) ? query : "";
-  const mwPromise = mwTerm ? mwEntries(mwTerm, Math.min(12, limit)).catch(() => []) : Promise.resolve([]);
+  // 两路并行：本地快照（覆盖全部 15,188 部，不依赖上游可用性）+ 上游搜索（补上游独有的相关度）。
+  // 上游挂了、慢了都不影响本地命中，这是「搜索不到」的主要修复。
+  const mwPromise = mwTerm
+    ? Promise.all([
+        mwLocalSearch(context, mwTerm, Math.min(16, limit)).catch(() => []),
+        mwEntries(mwTerm, Math.min(12, limit)).catch(() => []),
+      ]).then(([local, remote]) => {
+        const seen = new Set<string>();
+        return [...local, ...remote].filter((entry) => (seen.has(entry[0]) ? false : (seen.add(entry[0]), true)));
+      })
+    : Promise.resolve([]);
   const api = rest(context.env);
   if (api) {
     // Postgres 侧把「前缀优先 + 中段补齐」压进一个 SQL 函数（search_series），一次往返拿全。
@@ -334,6 +464,15 @@ app.get("/search", async (context) => {
     }
   }
   const safe = escape(query.toLowerCase());
+  if (dbDown()) {
+    const items = await assetSearch(context, query, limit);
+    const mw = await mwPromise;
+    return context.json({
+      items: [...mw, ...items].slice(0, limit),
+      mode: mw.length ? "static+manwa" : "static",
+      backend: "static",
+    });
+  }
   try {
     const statement = context.env.DB.prepare(
       "SELECT id, title, year, popularity, cover, source FROM series WHERE lower(title) LIKE ?1 ORDER BY popularity DESC LIMIT ?2",
@@ -344,8 +483,16 @@ app.get("/search", async (context) => {
       "SELECT id, title, year, popularity, cover, source FROM series WHERE source = 'readable' AND lower(title) LIKE ?1 ORDER BY popularity DESC LIMIT ?2",
     );
     const [readable, prefix] = await Promise.all([
-      readableStmt.bind("%" + safe + "%", Math.min(8, limit)).all(),
-      statement.bind(safe + "%", limit).all(),
+      withTimeout<D1Result<SeriesRow>>(
+        readableStmt.bind("%" + safe + "%", Math.min(8, limit)).all<SeriesRow>(),
+        SEARCH_DB_TIMEOUT_MS,
+        "search-readable",
+      ),
+      withTimeout<D1Result<SeriesRow>>(
+        statement.bind(safe + "%", limit).all<SeriesRow>(),
+        SEARCH_DB_TIMEOUT_MS,
+        "search-prefix",
+      ),
     ]);
     const items: ReturnType<typeof row>[] = [];
     const seen = new Set<string>();
@@ -358,7 +505,11 @@ app.get("/search", async (context) => {
     prefix.results.map(row).forEach(push);
     let mode = "prefix";
     if (items.length < limit) {
-      const contains = await statement.bind("%" + safe + "%", limit).all();
+      const contains = await withTimeout<D1Result<SeriesRow>>(
+        statement.bind("%" + safe + "%", limit).all<SeriesRow>(),
+        SEARCH_DB_TIMEOUT_MS,
+        "search-contains",
+      );
       contains.results.map(row).forEach(push);
       mode = "prefix+contains";
     }
@@ -369,12 +520,12 @@ app.get("/search", async (context) => {
     return context.json({ items: unique.slice(0, limit), mode: mw.length ? mode + "+manwa" : mode, backend: "d1" });
   } catch (error) {
     // D1 日读额度打满时改用 Pages 自带的 /search 分片 + 词索引，检索能力基本不降级。
-    console.error("search fell back to static shards", String(error));
+    tripDb(String(error));
     const items = await assetSearch(context, query, limit);
     const mw = await mwPromise;
     return context.json({ items: [...mw, ...items].slice(0, limit), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }
-});
+};
 
 app.get("/series/:id", async (context) => {
   const id = context.req.param("id");
@@ -691,22 +842,78 @@ const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 type WcHit = { seriesId: string; slug: string; title: string };
 
+// 上游的标题里混着命名实体（&ldquo; &mdash; &times; &hellip; 等），只解数字实体不够，
+// 149 部作品的标题会带 &ldquo; 这种原始串直接显示给用户。
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ldquo: "“",
+  rdquo: "”",
+  lsquo: "‘",
+  rsquo: "’",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…",
+  middot: "·",
+  bull: "•",
+  times: "×",
+  divide: "÷",
+  hearts: "♥",
+  omega: "Ω",
+  Omega: "Ω",
+  alpha: "α",
+  beta: "β",
+  deg: "°",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  eacute: "é",
+  egrave: "è",
+  larr: "←",
+  rarr: "→",
+  uarr: "↑",
+  darr: "↓",
+  ne: "≠",
+  le: "≤",
+  ge: "≥",
+  plusmn: "±",
+  Oslash: "Ø",
+  oslash: "ø",
+  ouml: "ö",
+  auml: "ä",
+  Eacute: "É",
+  dagger: "†",
+  Dagger: "‡",
+  nabla: "∇",
+  Aacute: "Á",
+  iacute: "í",
+  oacute: "ó",
+  uacute: "ú",
+  szlig: "ß",
+  ccedil: "ç",
+  ntilde: "ñ",
+  frac12: "½",
+  frac14: "¼",
+  laquo: "«",
+  raquo: "»",
+};
+
 const decodeEntities = (value: string): string =>
   value
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&nbsp;/g, " ")
+    .replace(/&([a-zA-Z]+);/g, (all, name: string) => NAMED_ENTITIES[name] ?? all)
+    .replace(/&#x([0-9a-f]+);/gi, (_all, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_all, code: string) => String.fromCodePoint(Number(code)));
 
-// 上游偶尔 429/5xx（并发一高就限流），重试两次再放弃；Sec-Fetch-* 与 Referer
-// 让请求更像一次真实翻页，减少被 Cloudflare 挑战的概率。
-const wcFetch = async (path: string, attempt = 0): Promise<string | null> => {
-  try {
-    const res = await fetch(WC_ORIGIN + path, {
+// 上游偶尔 429/5xx（并发一高就限流）；Sec-Fetch-* 与 Referer 让请求更像一次真实翻页，
+// 减少被 Cloudflare 挑战的概率。重试与超时统一交给 fetchWithRetry。
+const wcFetch = async (path: string): Promise<string | null> => {
+  const res = await fetchWithRetry(
+    WC_ORIGIN + path,
+    {
       headers: {
         "User-Agent": WC_UA,
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -717,22 +924,14 @@ const wcFetch = async (path: string, attempt = 0): Promise<string | null> => {
         "Sec-Fetch-Site": "same-origin",
       },
       redirect: "follow",
-    });
-    if (!res.ok) {
-      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
-        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-        return wcFetch(path, attempt + 1);
-      }
-      console.error("weebcentral", res.status, path);
-      return null;
-    }
+    },
+    "weebcentral" + path.split("?")[0]!,
+  );
+  if (isFailure(res)) return null;
+  try {
     return await res.text();
   } catch (error) {
-    if (attempt < 2) {
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-      return wcFetch(path, attempt + 1);
-    }
-    console.error("weebcentral failed", path, String(error));
+    console.error(JSON.stringify({ at: "weebcentral-text", path, reason: String(error) }));
     return null;
   }
 };
@@ -899,6 +1098,7 @@ const wcChapters = async (seriesId: string): Promise<MdChapter[]> => {
         title: number === null ? row.label || null : null,
         lang: "raw",
         pages: 0,
+        external: null,
       };
     });
   await caches.default.put(
@@ -959,33 +1159,30 @@ type MwHit = {
   hits: number;
 };
 
-const mwJson = async <T>(path: string, attempt = 0): Promise<T | null> => {
-  try {
-    const res = await fetch(MW_ORIGIN + path, {
+const mwJson = async <T>(path: string): Promise<T | null> => {
+  const res = await fetchWithRetry(
+    MW_ORIGIN + path,
+    {
       headers: {
         "User-Agent": MW_UA,
         Accept: "application/json, text/plain, */*",
         "Accept-Language": "zh-CN,zh;q=0.9",
         Referer: MW_ORIGIN + "/",
       },
-    });
-    if (!res.ok) {
-      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
-        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-        return mwJson(path, attempt + 1);
-      }
-      console.error("manwa", res.status, path);
+    },
+    "manwa" + path.split("?")[0]!,
+  );
+  if (isFailure(res)) return null;
+  try {
+    const payload = (await res.json()) as { code?: number; data?: T };
+    // 业务码不是 200 时上游仍然返回 HTTP 200，这层要单独判。
+    if (payload?.code !== 200) {
+      console.error(JSON.stringify({ at: "manwa-code", path, code: payload?.code ?? null }));
       return null;
     }
-    const payload = (await res.json()) as { code?: number; data?: T };
-    if (payload?.code !== 200) return null;
     return (payload.data ?? null) as T | null;
   } catch (error) {
-    if (attempt < 2) {
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
-      return mwJson(path, attempt + 1);
-    }
-    console.error("manwa failed", path, String(error));
+    console.error(JSON.stringify({ at: "manwa-json", path, reason: String(error) }));
     return null;
   }
 };
@@ -1112,6 +1309,7 @@ const mwChapters = async (comicId: string): Promise<MdChapter[]> => {
       title: number === null ? label || null : null,
       lang: "zh",
       pages: Number(row.picCount ?? 0),
+      external: null,
     });
   }
   if (!out.length) return [];
@@ -1154,7 +1352,11 @@ const mwImages = async (chapterId: string): Promise<string[]> => {
 };
 
 // 详情页 / 阅读页都直接给上游 URL 包一层代理，避免移动端对 IP 证书挑刺。
-const mwCoverProxy = (url: string): string => (url ? wcImageProxy(url) : "");
+// 上游 CDN 同时给了 IP:端口 与域名两种入口。Workers 的 fetch 对「带端口的裸 IP」会报
+// upstream 403（TLS SNI 不匹配），所以统一把图片地址收敛到域名 CDN 再代理。
+const mwCdn = (url: string): string =>
+  url.replace(/^https:\/\/(52\.128\.238\.250:5367|38\.246\.114\.12:8067|tu\.mwzu\.cc)\//, "https://tu.mhttu.cc/");
+const mwCoverProxy = (url: string): string => (url ? wcImageProxy(mwCdn(url)) : "");
 
 // ---------- 在线试读：MangaDex（兜底） ----------
 // 目录里 45,105 部是 mangadex 来源（id 形如 mangadex-<uuid>），kitsu 来源按标题反查 MangaDex 也能命中一部分。
@@ -1281,6 +1483,28 @@ const decodeImageToken = (token: string): string | null => {
 app.get("/md/find", async (context) => {
   const id = (context.req.query("id") ?? "").trim();
   const title = (context.req.query("title") ?? "").trim();
+  // 漫蛙条目：目录里点进来时 id 就是 mw-<comicId>，标题可能还没解析出来（前端会先拿 id 顶替）。
+  // 这条分支必须放在最前面，否则 "mw-153647" 会当成英文标题去搜 Weeb Central 并 404。
+  const mwId = isMwId(id) ? id : isMwId(title) ? title : "";
+  if (mwId) {
+    const comicId = mwId.slice(MW_PREFIX.length);
+    const chapters = await mwChapters(comicId);
+    if (!chapters.length) return context.json({ error: "not found", mangaId: null }, 404);
+    const detail = await mwDetail(comicId);
+    return context.json({
+      mangaId: comicId,
+      title: detail?.title ?? "",
+      cover: mwCoverProxy(detail?.cover ?? ""),
+      author: detail?.author ?? "",
+      tags: detail?.tags ?? "",
+      intro: detail?.intro ?? "",
+      status: detail?.status ?? 0,
+      source: "manwa",
+      approx: false,
+      chapters,
+      total: chapters.length,
+    });
+  }
   // 主源：Weeb Central（商业长篇只有这里有）。标题先过一遍中文别名映射，
   // 所以「进击的巨人」「葬送的芙莉莲」也能落到 Attack on Titan / Frieren。
   const queries: string[] = [];
@@ -1382,30 +1606,43 @@ app.get("/md/find", async (context) => {
   // 变体是按「越接近原写法越先试」排的，但上游标题本身可能带不同标点/副标题，
   // 所以不取第一个能查到章节的，而是按标题相似度打分，取分最高的那个；
   // 拿到完全匹配（归一化后相等）就提前收工，避免一路打穿 8 个变体。
-  let best: { hit: WcHit; chapters: MdChapter[]; score: number; variant: number } | null = null;
-  let budget = 9;
-  search: for (const query of queries) {
-    const variants = wcQueries(query);
-    for (let vi = 0; vi < variants.length; vi += 1) {
-      if (budget <= 0) break search;
-      const term = variants[vi]!;
-      const hits = await wcSearch(term);
-      if (!hits.length) continue;
-      const ranked = hits
-        .map((hit, order) => ({ hit, order, score: titleScore(hit.title) }))
-        .filter((row) => row.score < 3)
-        .sort((a, b) => a.score - b.score || a.order - b.order)
-        .slice(0, 2);
-      for (const { hit, score } of ranked) {
-        if (best && score >= best.score) continue;
-        if (budget <= 0) break search;
-        budget -= 1;
-        const chapters = await wcChapters(hit.seriesId);
-        if (!chapters.length) continue;
-        best = { hit, chapters, score, variant: vi };
-        if (score === 0) break search;
-      }
+  // 之前是「串行试 8 个变体 × 每个 2 个候选」，最坏 9 次章节表请求一个接一个，
+  // 冷缓存下要 8–15 s。改成两段并行：
+  //   ① 变体搜索并行（wcSearch 自带边缘缓存，重复查询不重复回源）；
+  //   ② 候选章节表并行探测（并发 3），拿到完全同名就提前结束。
+  const variants = [...new Set(queries.flatMap((query) => wcQueries(query)))].slice(0, FIND_SEARCH_VARIANTS * 2);
+  const searched = await Promise.all(
+    variants.map(async (term) => ({ term, hits: await wcSearch(term) })),
+  );
+  const candidates: { hit: WcHit; score: number; order: number }[] = [];
+  const seenSeries = new Set<string>();
+  for (const { hits } of searched) {
+    hits
+      .map((hit, order) => ({ hit, order, score: titleScore(hit.title) }))
+      .filter((row) => row.score < 3)
+      .sort((a, b) => a.score - b.score || a.order - b.order)
+      .slice(0, 2)
+      .forEach((row) => {
+        if (seenSeries.has(row.hit.seriesId)) return;
+        seenSeries.add(row.hit.seriesId);
+        candidates.push(row);
+      });
+  }
+  candidates.sort((a, b) => a.score - b.score || a.order - b.order);
+  const shortlist = candidates.slice(0, FIND_CHAPTER_BUDGET);
+  let best: { hit: WcHit; chapters: MdChapter[]; score: number } | null = null;
+  for (let start = 0; start < shortlist.length; start += FIND_PROBE_CONCURRENCY) {
+    const wave = shortlist.slice(start, start + FIND_PROBE_CONCURRENCY);
+    const probed = await Promise.all(
+      wave.map(async (row) => ({ ...row, chapters: await wcChapters(row.hit.seriesId) })),
+    );
+    for (const row of probed) {
+      if (!row.chapters.length) continue;
+      if (best && row.score >= best.score) continue;
+      best = { hit: row.hit, chapters: row.chapters, score: row.score };
     }
+    // 已经拿到完全同名（score 0）就没有更好的了，剩下的波次不必再打上游。
+    if (best && best.score === 0) break;
   }
   if (best) {
     const meta = await wcSeriesMeta(best.hit.seriesId);
@@ -1464,32 +1701,19 @@ app.get("/mw/find", async (context) => {
 
 // 漫蛙全站目录快照（scripts/sync-manwa.mjs 生成，15,188 部）：
 // 上游实时搜索有相关度噪声，快照用来做「按标签/关键词本地过滤」与上游抖动时的兜底。
-app.get("/mw/catalog", async (context) => {
+app.get("/mw/catalog", (context) => {
+  // 目录分页 5 分钟内不变；3 MB 快照的解析与过滤只做一次。
+  return withEdgeCache(context.req.url, { seconds: CATALOG_CACHE_SECONDS }, () => mwCatalog(context));
+});
+
+const mwCatalog = async (context: Context) => {
   const query = (context.req.query("q") ?? "").trim().toLowerCase();
   const tag = (context.req.query("tag") ?? "").trim();
   const page = Math.max(1, Number.parseInt(context.req.query("page") ?? "1", 10) || 1);
   const size = Math.min(60, Math.max(1, Number.parseInt(context.req.query("size") ?? "40", 10) || 40));
-  // 3 MB 的快照，边缘缓存一天，避免每次翻页都重新解析一遍。
-  type MwSnapshot = {
-    count: number;
-    items: { id: number; title: string; author: string; tags: string; status: string; cover: string }[];
-  };
-  const snapshotKey = new Request("https://moji.internal/mw-catalog-snapshot");
-  let snapshot: MwSnapshot | null = null;
-  const cachedSnapshot = await caches.default.match(snapshotKey);
-  if (cachedSnapshot) {
-    snapshot = (await cachedSnapshot.json()) as MwSnapshot;
-  } else {
-    snapshot = await assetJson<MwSnapshot>(context, "/manwa.json");
-    if (snapshot) {
-      await caches.default.put(
-        snapshotKey,
-        new Response(JSON.stringify(snapshot), {
-          headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" },
-        }),
-      );
-    }
-  }
+  // 快照只在 isolate 首次用到时解析一次（mwSnapshot 内做 memoOnce），
+  // 配合 withEdgeCache 的分页结果缓存，翻页不再重复解析 3 MB。
+  const snapshot = await mwSnapshot(context);
   if (!snapshot) return context.json({ error: "catalog missing" }, 503);
   let rows = snapshot.items;
   if (tag) rows = rows.filter((item) => item.tags.includes(tag));
@@ -1520,7 +1744,7 @@ app.get("/mw/catalog", async (context) => {
       }),
     ),
   });
-});
+};
 
 app.get("/mw/series/:comicId", async (context) => {
   const comicId = context.req.param("comicId");
@@ -1558,7 +1782,7 @@ app.get("/mw/chapter/:chapterId", async (context) => {
     volume: null,
     title: current?.title ?? null,
     lang: "zh",
-    pages: files.map((url) => wcImageProxy(url)),
+    pages: files.map((url) => wcImageProxy(mwCdn(url))),
     prev: index > 0 ? siblings[index - 1]!.id : null,
     next: index >= 0 && index < siblings.length - 1 ? siblings[index + 1]!.id : null,
     total: siblings.length,
@@ -1596,7 +1820,7 @@ app.get("/md/chapter/:chapterId", async (context) => {
       volume: null,
       title: current?.title ?? null,
       lang: "zh",
-      pages: files.map((url) => wcImageProxy(url)),
+      pages: files.map((url) => wcImageProxy(mwCdn(url))),
       prev: index > 0 ? siblings[index - 1]!.id : null,
       next: index >= 0 && index < siblings.length - 1 ? siblings[index + 1]!.id : null,
       total: siblings.length,
@@ -1664,7 +1888,7 @@ const MW_AES_KEY = "0B6666A0-BB59-1381-B746-a0E4C9AC";
 
 const looksLikeImage = (bytes: Uint8Array): boolean => {
   if (bytes.length < 4) return false;
-  const [a, b, c, d] = bytes;
+  const [a, b] = bytes;
   return (
     (a === 0xff && b === 0xd8) || // JPEG
     (a === 0x89 && b === 0x50) || // PNG
@@ -1709,28 +1933,50 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
     const cacheKey = new Request("https://moji.internal/wc-img/v2/" + chapterId);
     const cached = await caches.default.match(cacheKey);
     if (cached) return cached;
-    // 漫蛙的图走自己的 CDN（IP + 端口），Referer 给漫蛙；其余仍按 Weeb Central 发。
+    // 漫蛙的图走自己的 CDN，Referer 给漫蛙；其余仍按 Weeb Central 发。
     const isManwa = /manwauu|mhttu|mwzu|52\.128\.238\.250|38\.246\.114\.12/.test(upstreamUrl);
+    if (isManwa) {
+      // 三套 CDN 互为备份：任一域名抖动就换下一个，而不是把 502 直接甩给读者。
+      // （裸 IP:端口 在 Workers 里会因 SNI 不匹配被 403，所以只轮换域名。）
+      const hosts = ["https://tu.mhttu.cc", "https://tu.mwzu.cc"];
+      const path = upstreamUrl.replace(/^https:\/\/[^/]+/, "");
+      let lastStatus = 0;
+      for (const host of hosts) {
+        const attempt = await fetchWithRetry(
+          host + path,
+          { headers: { "User-Agent": WC_UA, Referer: MW_ORIGIN + "/" } },
+          "manwa-img",
+        );
+        if (isFailure(attempt)) {
+          lastStatus = attempt.status ?? 0;
+          continue;
+        }
+        const plain = await mwDecrypt(await attempt.arrayBuffer());
+        if (!plain) {
+          lastStatus = 502;
+          continue;
+        }
+        const out = new Response(plain.body, {
+          headers: {
+            "content-type": plain.type,
+            "content-length": String(plain.body.byteLength),
+            "cache-control": "public, max-age=31536000, immutable",
+            "access-control-allow-origin": "*",
+          },
+        });
+        await caches.default.put(cacheKey, out.clone());
+        return out;
+      }
+      return context.json({ error: "upstream " + (lastStatus || 502) }, 502);
+    }
     const res = await fetch(upstreamUrl, {
-      headers: {
-        "User-Agent": WC_UA,
-        Referer: isManwa ? MW_ORIGIN + "/" : WC_ORIGIN + "/",
-      },
+      headers: { "User-Agent": WC_UA, Referer: WC_ORIGIN + "/" },
     });
     if (!res.ok) return context.json({ error: "upstream " + res.status }, 502);
-    // 漫蛙的字节是 AES-CBC 密文，必须解密后才能当图片发；其余源原样透传。
-    let body: BodyInit | null = res.body;
-    let type = res.headers.get("content-type") ?? "image/png";
-    if (isManwa) {
-      const plain = await mwDecrypt(await res.arrayBuffer());
-      if (!plain) return context.json({ error: "decrypt failed" }, 502);
-      body = plain.body;
-      type = plain.type;
-    }
-    const out = new Response(body, {
+    const out = new Response(res.body, {
       headers: {
-        "content-type": type,
-        "content-length": body instanceof ArrayBuffer ? String(body.byteLength) : (res.headers.get("content-length") ?? ""),
+        "content-type": res.headers.get("content-type") ?? "image/png",
+        "content-length": res.headers.get("content-length") ?? "",
         "cache-control": "public, max-age=31536000, immutable",
         "access-control-allow-origin": "*",
       },
