@@ -1,0 +1,3 @@
+# 媒体资产已整体迁到 R2（media.lilyco42.top），旧站内路径 301 过去，外部旧链接不失效。
+/pages/*  https://media.lilyco42.top/pages/:splat  301
+/covers/* https://media.lilyco42.top/covers/:splat 301

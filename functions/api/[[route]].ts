@@ -623,21 +623,36 @@ const decodeEntities = (value: string): string =>
     .replace(/&nbsp;/g, " ")
     .replace(/&#(\d+);/g, (_all, code: string) => String.fromCodePoint(Number(code)));
 
-const wcFetch = async (path: string): Promise<string | null> => {
+// 上游偶尔 429/5xx（并发一高就限流），重试两次再放弃；Sec-Fetch-* 与 Referer
+// 让请求更像一次真实翻页，减少被 Cloudflare 挑战的概率。
+const wcFetch = async (path: string, attempt = 0): Promise<string | null> => {
   try {
     const res = await fetch(WC_ORIGIN + path, {
       headers: {
         "User-Agent": WC_UA,
-        Accept: "text/html,application/xhtml+xml",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
+        Referer: WC_ORIGIN + "/",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
       },
+      redirect: "follow",
     });
     if (!res.ok) {
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+        return wcFetch(path, attempt + 1);
+      }
       console.error("weebcentral", res.status, path);
       return null;
     }
     return await res.text();
   } catch (error) {
+    if (attempt < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      return wcFetch(path, attempt + 1);
+    }
     console.error("weebcentral failed", path, String(error));
     return null;
   }
@@ -652,6 +667,29 @@ const parseWcToken = (token: string): { seriesId: string; chapterId: string } | 
   const [, seriesId, chapterId] = parts;
   if (!seriesId || !chapterId || !ULID.test(seriesId) || !ULID.test(chapterId)) return null;
   return { seriesId, chapterId };
+};
+
+// 目录里的标题常带副标题（"Food Wars: Shokugeki no Soma"、"Re:Zero - Starting Life..."），
+// 上游只认主标题；把冒号/破折号/括号之后的部分也单独搜一遍。
+const wcQueries = (query: string): string[] => {
+  const base = query.trim();
+  const out: string[] = [];
+  const push = (value: string) => {
+    const term = value.trim().replace(/\s+/g, " ");
+    if (term.length < 2) return;
+    if (out.some((item) => item.toLowerCase() === term.toLowerCase())) return;
+    out.push(term);
+  };
+  push(base);
+  const head = base.split(/[:：]|\s[-–—]\s|\(/)[0] ?? "";
+  if (head && head !== base) push(head);
+  const noParen = base.replace(/\([^)]*\)/g, "").trim();
+  if (noParen && noParen !== base) push(noParen);
+  // 目录里还有 "Fairy Tail Plus"、"Naruto Ninden Series" 这类加了后缀的写法，
+  // 上游只有主标题；逐词砍尾，最多砍到剩两个词。
+  const words = (head || base).replace(/[!?！？]+$/, "").split(" ");
+  for (let size = words.length - 1; size >= 2; size -= 1) push(words.slice(0, size).join(" "));
+  return out.slice(0, 4);
 };
 
 const wcSearch = async (query: string): Promise<WcHit[]> => {
@@ -932,22 +970,35 @@ app.get("/md/find", async (context) => {
     queries.push(value);
   }
   for (const query of queries) {
-    const hits = await wcSearch(query);
-    if (!hits.length) continue;
-    const needle = query.toLowerCase();
-    const exact = hits.find((hit) => hit.title.toLowerCase() === needle) ?? hits[0]!;
-    const chapters = await wcChapters(exact.seriesId);
-    if (chapters.length) {
-      const meta = await wcSeriesMeta(exact.seriesId);
-      return context.json({
-        mangaId: exact.seriesId,
-        title: exact.title,
-        cover: meta?.cover ?? "",
-        author: meta?.author ?? "",
-        source: "weebcentral",
-        chapters,
-        total: chapters.length,
-      });
+    for (const term of wcQueries(query)) {
+      const hits = await wcSearch(term);
+      if (!hits.length) continue;
+      // 标题完全相等优先，其次按「副标题更短」排，最多试 3 个候选；
+      // 上游同一部作品常有一堆衍生作（Naruto Ninden、Fairy Tail Plus…），
+      // 谁真的有章节表谁才算命中。
+      const needle = term.toLowerCase();
+      const ranked = hits
+        .map((hit, order) => ({
+          hit,
+          order,
+          score: hit.title.toLowerCase() === needle ? 0 : hit.title.toLowerCase().startsWith(needle) ? 1 : 2,
+        }))
+        .sort((a, b) => a.score - b.score || a.order - b.order)
+        .slice(0, 3);
+      for (const { hit } of ranked) {
+        const chapters = await wcChapters(hit.seriesId);
+        if (!chapters.length) continue;
+        const meta = await wcSeriesMeta(hit.seriesId);
+        return context.json({
+          mangaId: hit.seriesId,
+          title: hit.title,
+          cover: meta?.cover ?? "",
+          author: meta?.author ?? "",
+          source: "weebcentral",
+          chapters,
+          total: chapters.length,
+        });
+      }
     }
   }
   // 兜底：MangaDex
