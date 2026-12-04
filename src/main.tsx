@@ -745,8 +745,14 @@ function ManwaView({
 
   return (
     <div className="mx-auto max-w-3xl px-4 pb-16 pt-6">
-      <h1 className="text-[17px] font-semibold text-ink-100">漫蛙全站 · {total.toLocaleString("zh-CN")} 部</h1>
-      <p className="mt-1 text-[12px] text-ink-400">中文源，页图由墨页代理解密直出。按标签浏览或直接搜索标题。</p>
+      <h1 className="text-[17px] font-semibold text-ink-100">
+        漫蛙全站 · {total.toLocaleString("zh-CN")} 部{tag ? `（${tag}）` : ""}
+      </h1>
+      <p className="mt-1 text-[12px] text-ink-400">
+        {tag
+          ? "按标签从目录快照里筛选。切到「全部」可浏览全量索引，按 id 倒序即新作在前。"
+          : "中文源，页图由墨页代理解密直出。全量索引按收录顺序倒排，新作在前；按标签可切到人工整理的分类。"}
+      </p>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {["", ...MANWA_TAGS].map((name) => (
           <button

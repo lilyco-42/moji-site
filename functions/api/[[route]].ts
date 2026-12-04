@@ -5,6 +5,7 @@ import { deriveKey } from "altcha-lib/algorithms/sha";
 import { memoGet, memoOnce, memoSet } from "./_lib/memo";
 import { withEdgeCache } from "./_lib/edge";
 import { fetchWithRetry, isFailure } from "./_lib/upstream";
+import { mwFullCoverUrl, parseMwFullIndex, type MwFullIndex } from "./_lib/manwa-full";
 import {
   CATALOG_CACHE_SECONDS,
   FIND_CHAPTER_BUDGET,
@@ -207,6 +208,24 @@ type AssetEntry = [string, string, number, number, string, string];
 
 // 分片读一次就挂在 isolate 内存里：a.json 495 KB、cjk.json 1.7 MB，
 // 每次请求都 ASSETS.fetch + JSON.parse 是搜索延迟的主要来源。
+// 纯文本资产（全量索引是每行一条的 TSV，不是 JSON）。
+const assetText = async (context: Context, path: string): Promise<string | null> => {
+  const memoKey = "text:" + path;
+  const memoized = memoGet<string>(memoKey);
+  if (memoized !== null) return memoized;
+  try {
+    const url = new URL(path, context.req.url);
+    const res = await context.env.ASSETS.fetch(new Request(url.toString(), { cf: { cacheTtl: 86400 } }));
+    if (!res.ok) return null;
+    const value = await res.text();
+    memoSet(memoKey, value, 600);
+    return value;
+  } catch (error) {
+    console.error("asset text failed", path, String(error));
+    return null;
+  }
+};
+
 const assetJson = async <T>(context: Context, path: string): Promise<T | null> => {
   const memoKey = "asset:" + path;
   const memoized = memoGet<T>(memoKey);
@@ -415,6 +434,58 @@ const mwSnapshot = async (context: Context): Promise<MwSnapshot | null> =>
     return snapshot && snapshot.items?.length ? snapshot : null;
   });
 
+// 全量索引（约 17 万部）：/api/cate 只暴露 15,189 部，其余靠按 id 枚举探测后离线落成
+// public/manwa-all.txt。这份索引只有 id + 标题 + 封面键，用来「定位」；详情仍回源上游。
+const mwFullIndex = async (context: Context): Promise<MwFullIndex | null> =>
+  memoOnce<MwFullIndex | null>("mw-full-index", 1800, async () => {
+    const text = await assetText(context, "/manwa-all.txt");
+    return text ? parseMwFullIndex(text) : null;
+  });
+
+// 全量索引上的打分：与 mwLocalSearch 同一套规则，只是数据源换成 17 万部、没有作者字段。
+const mwFullSearch = async (context: Context, query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
+  const needle = query.trim().toLowerCase();
+  if (needle.length < 2) return [];
+  const index = await mwFullIndex(context);
+  if (!index) return [];
+  const cjk = hasCjk(query);
+  const scored: { position: number; score: number; title: string }[] = [];
+  for (let position = 0; position < index.count; position += 1) {
+    const title = index.titles[position];
+    if (!title) continue;
+    const lowered = title.toLowerCase();
+    let score = 9;
+    if (lowered === needle) score = 0;
+    else if (lowered.startsWith(needle)) score = 1;
+    else if (lowered.includes(needle)) score = 2;
+    // 同字异序 / 高重合度只在长度接近时才算：同字异序必然等长，差四个字以上
+    // 不可能是同一个书名。这一层守卫把 17 万次多重集比较砍掉 99%，
+    // 整轮扫描从 280 ms 降到 20 ms。
+    else if (cjk && Math.abs(title.length - query.length) <= 4) {
+      const overlap = charOverlap(query, title);
+      if (overlap >= 0.999) score = 1;
+      else if (overlap >= 0.75) score = 3;
+    }
+    if (score >= 9) continue;
+    if (DERIVATIVE.test(title) && lowered !== needle) score += 2;
+    score += noisePenalty(query, title);
+    if (score < 9) scored.push({ position, score, title });
+  }
+  // 同分优先标题长度接近查询的：搜「灌篮高手」时正传排在「全国大赛篇」前面。
+  const gap = (title: string) => Math.abs(title.length - query.length);
+  scored.sort((a, b) => a.score - b.score || gap(a.title) - gap(b.title) || index.ids[a.position] - index.ids[b.position]);
+  return scored.slice(0, limit).map(({ position, title }) =>
+    row({
+      id: MW_PREFIX + index.ids[position],
+      title,
+      year: 0,
+      popularity: 0,
+      cover: mwCoverProxy(mwFullCoverUrl(index, position)),
+      source: "manwa",
+    }),
+  );
+};
+
 // 上游搜索接口只回 20 条、按它自己的相关度排序，长尾作品经常搜不到。
 // 本地快照里有全部 15,188 部的标题与作者，先在这里过一遍：
 // 完全同名 / 前缀 / 包含 / 字符多重集（同字异序）逐级降分，作者命中排最后。
@@ -519,15 +590,20 @@ const search = async (context: Context, raw: string, limit: number) => {
   // 上游挂了、慢了都不影响本地命中，这是「搜索不到」的主要修复。
   const mwPromise = mwTerm
     ? Promise.all([
+        // 全量索引（约 17 万部）先出候选：目录快照只有 15,189 部，
+        // 长尾作品（`Parasitize`、`极道高校生` 这类）只有全量索引能定位。
+        mwFullSearch(context, mwTerm, Math.min(24, limit)).catch(() => []),
         mwLocalSearch(context, mwTerm, Math.min(16, limit)).catch(() => []),
         // 查询词本身不含衍生标记时，上游结果里的同人/画集一律不进搜索结果：
         // 搜「我的英雄学院」不该给出四本 H 同人本当结果。
         mwEntries(mwTerm, Math.min(12, limit)).then((list) =>
           DERIVATIVE.test(mwTerm) ? list : list.filter((entry) => !DERIVATIVE.test(entry[1]) && !BRACKETED.test(entry[1])),
         ).catch(() => []),
-      ]).then(([local, remote]) => {
+      ]).then(([full, local, remote]) => {
         const seen = new Set<string>();
-        const merged = [...local, ...remote].filter((entry) => (seen.has(entry[0]) ? false : (seen.add(entry[0]), true)));
+        const merged = [...full, ...local, ...remote].filter((entry) =>
+          seen.has(entry[0]) ? false : (seen.add(entry[0]), true),
+        );
         // 上游搜索是「相关度 + 热度」，正传常被画集/同人挤到后面（搜「灌篮高手」时
         // 「全国大赛篇」排在正传前）。这里按 mwScore 重排一遍，同分保持原顺序。
         // 同分时短的排前面：搜「灌篮高手」正传要压过「…全国大赛篇(全彩版本)」。
@@ -610,10 +686,12 @@ const search = async (context: Context, raw: string, limit: number) => {
       mode = "prefix+contains";
     }
     const mw = await mwPromise;
-    const merged = [...mw, ...items];
-    const seenIds = new Set<string>();
-    const unique = merged.filter((entry) => (seenIds.has(entry[0]) ? false : (seenIds.add(entry[0]), true)));
-    return context.json({ items: unique.slice(0, limit), mode: mw.length ? mode + "+manwa" : mode, backend: "d1" });
+    // 与静态分支一致：按标题贴合度重排，别让漫蛙组整组压在正传前面。
+    return context.json({
+      items: mergeRows([mw, items], limit, raw),
+      mode: mw.length ? mode + "+manwa" : mode,
+      backend: "d1",
+    });
   } catch (error) {
     // D1 日读额度打满时改用 Pages 自带的 /search 分片 + 词索引，检索能力基本不降级。
     tripDb(String(error));
@@ -1611,11 +1689,17 @@ app.get("/md/find", async (context) => {
   }
   // 中文标题先问漫蛙（英文源里根本没有中文名），命中就直接返回；
   // 查不到再继续走 Weeb Central，两者互不阻塞。
-  if (hasCjk(title)) {
-    // 先查本地快照（15,189 部，0 网络开销、上游抖动也不受影响），再用上游结果补足。
-    // 只靠上游的话，漫蛙接口一慢，作品页就整段空白。
-    const local = await mwLocalSearch(context, title, 3).catch(() => []);
-    const localHits: { id: number; title: string; score: number }[] = local.map((entry) => ({
+  // 拉丁标题也问一遍，但门槛更高（只认完全同名/前缀）：漫蛙有大量英文标题的
+  // 同人短篇（`Parasitize`、`Frieren` 之类），只靠 Weeb Central 会漏掉它们。
+  const wantManwa = hasCjk(title) || title.trim().length >= 3;
+  if (wantManwa) {
+    // 先查本地索引（全量 17 万部 + 目录快照 15,189 部，0 网络开销、上游抖动也不受影响），
+    // 再用上游结果补足。只靠上游的话，漫蛙接口一慢，作品页就整段空白。
+    const [fullRows, local] = await Promise.all([
+      mwFullSearch(context, title, 4).catch(() => []),
+      mwLocalSearch(context, title, 3).catch(() => []),
+    ]);
+    const localHits: { id: number; title: string; score: number }[] = [...fullRows, ...local].map((entry) => ({
       id: Number(entry[0].slice(MW_PREFIX.length)),
       title: entry[1],
       // 用与上游同一套打分，approx 标注才对得上；本地顺序已按相关度排好。
@@ -1646,8 +1730,10 @@ app.get("/md/find", async (context) => {
       return exact || prefix || contained || reordered;
     };
     const keep = (candidate: string) => DERIVATIVE.test(candidate) === wantsDerivative && likeMain(candidate);
+    // 拉丁标题的「近似」没有中文那么可靠：漫蛙上「Naruto」会命中一堆英文名同人短篇，
+    // 而 Weeb Central 上《Naruto》有 701 话。所以拉丁标题只认完全同名，其余交给英文源。
     const merged = [...localHits, ...ranked.filter((item) => !seenLocal.has(item.id))].filter((item) =>
-      keep(item.title),
+      keep(item.title) && (hasCjk(title) || item.score === 0),
     );
     // 前 3 名并行探章节表：正传通常几百话，画集只有 1 话，章节数是判断「是不是正传」
     // 最可靠的信号（漫蛙没有 volumes 字段，标题又常被汉化组改写）。
@@ -1843,6 +1929,31 @@ const mwCatalog = async (context: Context) => {
   const tag = (context.req.query("tag") ?? "").trim();
   const page = Math.max(1, Number.parseInt(context.req.query("page") ?? "1", 10) || 1);
   const size = Math.min(60, Math.max(1, Number.parseInt(context.req.query("size") ?? "40", 10) || 40));
+  // 带标签或关键词时走目录快照（只有它带 tags / author 字段）；
+  // 纯浏览（无 tag 无 q）走全量索引 —— 那才是「全站所有资源」，约 17 万部。
+  if (!tag && !query) {
+    const index = await mwFullIndex(context);
+    if (index) {
+      // id 是上游递增分配的（封面月份也随时间往后走），所以倒序遍历＝新作在前。
+      const start = (page - 1) * size;
+      const items: ReturnType<typeof row>[] = [];
+      for (let offset = start; offset < Math.min(index.count, start + size); offset += 1) {
+        const position = index.count - 1 - offset;
+        if (position < 0) break;
+        items.push(
+          row({
+            id: MW_PREFIX + index.ids[position],
+            title: index.titles[position],
+            year: 0,
+            popularity: 0,
+            cover: mwCoverProxy(mwFullCoverUrl(index, position)),
+            source: "manwa",
+          }),
+        );
+      }
+      return context.json({ total: index.count, page, size, count: index.count, scope: "all", items });
+    }
+  }
   // 快照只在 isolate 首次用到时解析一次（mwSnapshot 内做 memoOnce），
   // 配合 withEdgeCache 的分页结果缓存，翻页不再重复解析 3 MB。
   const snapshot = await mwSnapshot(context);
@@ -1865,6 +1976,7 @@ const mwCatalog = async (context: Context) => {
     page,
     size,
     count: snapshot.count,
+    scope: tag ? "tag" : "snapshot",
     items: rows.slice(start, start + size).map((item) =>
       row({
         id: "mw-" + item.id,

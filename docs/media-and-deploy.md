@@ -119,6 +119,37 @@ node scripts/build-search-shards.mjs   # 注入分片 + 生成 cjk.json
 
 `/api/mw/catalog` 读快照并在边缘缓存一天，所以标签浏览不依赖上游可用性。
 
+### 全量索引（真实库存约 17 万部）
+
+`/api/cate` 的 `total` 恒为 15,189，它只暴露「目录推荐」那一批。真实库存在
+`GET /api/comic/<id>` 上**按 id 连续可枚举**：id 从 1 到 173,494 都存在 200，
+随机抽样命中率 99%。也就是说站内约 17 万部，目录接口只给了 1/11。
+上游搜索能按标题精确召回这些非目录作品（随机抽 40 部，`exact_first` 39、`top20` 1、miss 0），
+所以本地只需要「id + 标题 + 封面键」就能定位，详情仍回源。
+
+```bash
+node scripts/sync-manwa-full.mjs               # 全量探测（40 并发，约 30 req/s，60–80 分钟）
+node scripts/sync-manwa-full.mjs --from /tmp/mwfull/all.jsonl   # 用已有探测结果离线生成
+```
+
+产出 `public/manwa-all.txt`，每行 `<id>\t<title>\t<coverKey>`：
+
+- `coverKey = a..i` — 封面在九个已知月份目录之一（`20254`/`20255`/`202512`/`202601`…/`202608`）
+- `coverKey = z<月>` — 月份不在这九个里，但仍是 `<月>/cover/<id>.jpg`
+- `coverKey = !<后缀>` — 其它形态，直接存 `/en_images/` 之后的路径
+
+封面 95% 形如 `<cdn>/en_images/<月>/cover/<id>.jpg`，`<id>` 与作品 id 相同，所以只存一个月份字符
+就能还原地址（约 9 成命中），其余才存后缀。用纯文本一行一条而不是 JSON：17 万条 JSON 20 MB+，
+Worker 里 `JSON.parse` 数百毫秒；纯文本按行切分是 O(n)，整份索引解析约 30 ms、常驻约 30 MB。
+
+`functions/api/_lib/manwa-full.ts` 负责解析与封面还原（`parseMwFullIndex` / `mwFullCoverUrl`）；
+`[[route]].ts` 里 `mwFullIndex()` 用 `memoOnce` 挂 30 分钟，`mwFullSearch()` 在其上打分
+（与 `mwLocalSearch` 同一套规则，但多了「标题长度与查询相差 ≤4 才做字符多重集比较」这一层守卫——
+同字异序必然等长，这个守卫把 17 万次比较砍掉 99%，整轮扫描从 280 ms 降到 20 ms）。
+
+`/api/mw/catalog` 分两档：**无 tag 无 q 走全量索引**（`scope: "all"`，按 id 倒序＝新作在前），
+**带 tag 或 q 走目录快照**（`scope: "tag"`，只有它带 `tags` / `author` 字段）。
+
 ### 中文标题解析（为什么「灌篮高手」不会指到原画集）
 
 漫蛙没有卷/话之外的元数据，标题常被汉化组改写（`[5t5汉化][Accel Art] 恶堕变形记-丽日御茶子（我的英雄学院）`），
