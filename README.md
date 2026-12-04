@@ -28,8 +28,8 @@
 
 - 目录索引：Cloudflare D1 `moji-catalog`，108,533 部作品（Kitsu 63,428 + MangaDex 45,105）。
 **阅读器**：每页包一层 `div` 设 `content-visibility: auto` + `contain-intrinsic-size: auto min(1362px, 183vw)`，325 页的长章节首屏只排前几页（FCP 1,028→508 ms、LCP 1,780→592 ms，详见 manga-api 的 docs/benchmark.md 第 8 节）；翻卷前预取下一卷首图。
-- 可读页图：`public/readable.json` 记录 23 部作品共 21,382 页（5,026 页随 Pages 发布、16,356 页走 R2 CDN），全部为 CC 授权、公有领域或原创。
-- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品、公有领域作品（Little Nemo、Dream of the Rarebit Fiend、Thimble Theatre、Mickey Mouse 1930、Bringing Up Father、Bécassine、Buster Brown、Buck Rogers、MSU 漫画艺术收藏、Foxy Grandpa）及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
+- 可读页图：`public/readable.json` 记录 25 部作品共 21,506 页（5,026 页随 Pages 发布、16,480 页走 R2 CDN），全部为 CC 授权、公有领域或原创。
+- 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品、公有领域作品（Little Nemo、Dream of the Rarebit Fiend、Thimble Theatre、Mickey Mouse 1930、Bringing Up Father、Bécassine、Buster Brown、Buck Rogers、MSU 漫画艺术收藏、Foxy Grandpa、Tailspin Tommy、Wash Tubbs）及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
 
 ## 构建与部署
 
@@ -41,9 +41,9 @@ npm run deploy       # wrangler pages deploy dist --project-name moji
 
 `npm run build` 会把 `media/` 的 7,025 个文件硬链进 `dist/`（0 额外磁盘），因此 `dist` 约 283 MB。
 
-另外 16,356 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992、Gaia 947、Jesus and Mo 1,336、Bound by Law? 72、Theft! 486、Little Nemo 420、Dream of the Rarebit Fiend 820、Thimble Theatre 2,075、Mickey Mouse 1930 153、Bringing Up Father 252、Bécassine 761、Buster Brown 84、Buck Rogers 72、MSU 漫画艺术收藏 118、Foxy Grandpa 51）体积 1,483 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
+另外 16,480 页（Skin Horse 5,253、Rice Boy 440、Order of Tales 744、Vattu 1,280、3rd Voice 992、Gaia 947、Jesus and Mo 1,336、Bound by Law? 72、Theft! 486、Little Nemo 420、Dream of the Rarebit Fiend 820、Thimble Theatre 2,075、Mickey Mouse 1930 153、Bringing Up Father 252、Bécassine 761、Buster Brown 84、Buck Rogers 72、MSU 漫画艺术收藏 118、Foxy Grandpa 51、Tailspin Tommy 36、Wash Tubbs 88）体积 1,509 MB，不进部署包，放在 Cloudflare R2 桶 `moji-pages`，由自定义域 `https://media.lilyco42.top/pages/...` 分发（前面是 Worker `moji-media`，命中边缘缓存时返回 `cf-cache-status: HIT` + `x-moji-cache: hit`，支持 Range 与 206 分段）；
 `public/readable.json` 里这些页的 URL 是绝对 CDN 地址，上传用 `manga-api/tools/upload_r2_sync.py`（list-then-fill + 429 退避）。
-生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice,gaia,jesus-and-mo,bound-by-law,theft,little-nemo,dream-of-the-rarebit-fiend,popeye,mickey-mouse,bringing-up-father,becassine,buster-brown,buck-rogers,msu-comic-art,foxy-grandpa`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
+生成：`python3 tools/export_readable.py --out site-data/readable.json --cdn-series skin-horse,rice-boy,order-of-tales,vattu,3rd-voice,gaia,jesus-and-mo,bound-by-law,theft,little-nemo,dream-of-the-rarebit-fiend,popeye,mickey-mouse,bringing-up-father,becassine,buster-brown,buck-rogers,msu-comic-art,foxy-grandpa,tailspin-tommy,wash-tubbs`（CDN 基址常量 `CDN` 已是 `https://media.lilyco42.top`）。
 
 ## 邮箱（Cloudflare Email Routing）
 
