@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { mdChapter, mdLangLabel } from "./data";
 import type { MdChapterPages } from "./data";
 
@@ -46,6 +46,10 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
   const [data, setData] = useState<MdChapterPages | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(0);
+  // 单页失败要单独兜住：上游偶发漏传一张图（漫蛙 125300 那本就整章 404），
+  // 不能因此让整话空白，也不能反复请求同一张坏图。
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const [retryTick, setRetryTick] = useState(0);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const reported = useRef(0);
 
@@ -120,6 +124,20 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     if (idle) idle(run);
     else window.setTimeout(run, 1200);
   }, [data?.next]);
+
+  const pageSrc = useCallback(
+    (src: string) => (retryTick > 0 && failed.has(src) ? `${src}${src.includes("?") ? "&" : "?"}r=${retryTick}` : src),
+    [failed, retryTick],
+  );
+
+  const retryPage = useCallback((src: string) => {
+    setFailed((prev) => {
+      const next = new Set(prev);
+      next.delete(src);
+      return next;
+    });
+    setRetryTick((tick) => tick + 1);
+  }, []);
 
   const jump = useCallback(
     (target: string | null) => {
@@ -206,7 +224,35 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
         </div>
       ) : (
         <div className="mx-auto w-full max-w-[900px] px-0 pb-24">
-          {data.pages.map((src, index) => (
+          {data.pages.length > 0 && failed.size >= data.pages.length ? (
+            <div className="mx-auto flex max-w-[560px] flex-col items-center gap-4 px-6 py-24 text-center">
+              <AlertTriangle size={22} className="text-amber-400" />
+              <p className="text-[15px] text-ink-100">这一话的图源整话缺失</p>
+              <p className="text-[13px] leading-relaxed text-ink-400">
+                上游（漫蛙）没有这 {data.pages.length} 页的原图，重试也取不到。
+                {data.next ? "可以直接看下一话。" : "这是最后一话了，回作品页换一部吧。"}
+              </p>
+              <div className="flex items-center gap-3">
+                {data.next ? (
+                  <button
+                    type="button"
+                    onClick={() => jump(data.next)}
+                    className="rounded-full bg-ink-100 px-5 py-2 text-[13px] font-medium text-ink-950 transition hover:bg-white"
+                  >
+                    看下一话
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="rounded-full border border-white/15 px-5 py-2 text-[13px] text-ink-200 transition hover:bg-white/10"
+                >
+                  回作品页
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {(data.pages.length > 0 && failed.size >= data.pages.length ? [] : data.pages).map((src, index) => (
             <div
               key={src}
               ref={(node) => {
@@ -215,17 +261,39 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
               className="relative bg-ink-900"
               style={{ containIntrinsicSize: "auto min(1400px, 140vw)", contentVisibility: "auto" }}
             >
-              <img
-                src={src}
-                alt={`第 ${index + 1} 页`}
-                loading={index < 3 ? "eager" : "lazy"}
-                decoding="async"
-                onLoad={() => setLoaded((count) => count + 1)}
-                className="block h-auto w-full"
-              />
+              {failed.has(src) ? (
+                <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 border-y border-white/10 bg-ink-900 px-6 py-10 text-center">
+                  <AlertTriangle size={20} className="text-amber-400" />
+                  <p className="text-[13px] text-ink-200">第 {index + 1} 页加载失败</p>
+                  <p className="text-[12px] text-ink-500">图源偶尔会漏传单页，重试一次通常就好</p>
+                  <button
+                    type="button"
+                    onClick={() => retryPage(src)}
+                    className="rounded-full border border-white/15 px-4 py-1.5 text-[12px] text-ink-100 transition hover:bg-white/10"
+                  >
+                    重试这一页
+                  </button>
+                </div>
+              ) : (
+                <img
+                  src={pageSrc(src)}
+                  alt={`第 ${index + 1} 页`}
+                  loading={index < 3 ? "eager" : "lazy"}
+                  decoding="async"
+                  onLoad={() => setLoaded((count) => count + 1)}
+                  onError={() => setFailed((prev) => new Set(prev).add(src))}
+                  className="block h-auto w-full"
+                />
+              )}
             </div>
           ))}
-          <div className="flex items-center justify-center gap-3 py-8">
+          <div
+            className={
+              data.pages.length > 0 && failed.size >= data.pages.length
+                ? "hidden"
+                : "flex items-center justify-center gap-3 py-8"
+            }
+          >
             <button
               type="button"
               disabled={!data.prev}
