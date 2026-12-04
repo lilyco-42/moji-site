@@ -701,8 +701,9 @@ function Artwork({ src, alt, className }: { src: string | null; alt: string; cla
   return <img src={src} alt={alt} loading="lazy" decoding="async" className={className} onError={() => setFailed(true)} />;
 }
 
-// 漫蛙全站目录（15,188 部）：/api/mw/catalog 读 public/manwa.json 快照，
-// 不依赖上游实时搜索，所以中文站任何标签都能稳定翻页浏览。
+// 漫蛙全站目录：/api/mw/catalog 无 tag 时读全量索引 public/manwa-all.txt（17.2 万部，
+// 按 id 倒序＝新作在前），带 tag 时读 public/manwa.json 快照（只有它带 tags）。
+// 都走边缘缓存，所以中文站任何标签都能稳定翻页浏览。
 const MANWA_TAGS = ["恋爱", "冒险", "奇幻", "搞笑", "热血", "都市", "古风", "校园", "纯爱", "悬疑", "治愈", "国漫", "日漫"];
 
 function ManwaView({
@@ -719,13 +720,23 @@ function ManwaView({
   const [items, setItems] = useState<Entry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
   const size = 40;
+  // 输入防抖：全量索引扫描在边缘约 20–30 ms，但没必要每个按键都发一次请求。
+  const [needle, setNeedle] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setNeedle(query.trim()), 260);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    // 检索时固定在结果第一页：全量索引上的匹配项是「按贴合度排好的前 N 条」，
+    // 翻页没有意义，分页交给纯浏览。
+    const params = new URLSearchParams({ page: String(needle ? 1 : page), size: String(size) });
     if (tag) params.set("tag", tag);
+    if (needle) params.set("q", needle);
     fetch("/api/mw/catalog?" + params.toString())
       .then((response) => (response.ok ? response.json() : null))
       .then((payload: { items?: Entry[]; total?: number } | null) => {
@@ -739,21 +750,31 @@ function ManwaView({
     return () => {
       alive = false;
     };
-  }, [tag, page]);
+  }, [tag, page, needle]);
 
   const pages = Math.max(1, Math.ceil(total / size));
 
   return (
     <div className="mx-auto max-w-3xl px-4 pb-16 pt-6">
       <h1 className="text-[17px] font-semibold text-ink-100">
-        漫蛙全站 · {total.toLocaleString("zh-CN")} 部{tag ? `（${tag}）` : ""}
+        漫蛙全站 · {needle ? `${items.length} 条命中` : `${total.toLocaleString("zh-CN")} 部`}
+        {tag ? `（${tag}）` : ""}
       </h1>
       <p className="mt-1 text-[12px] text-ink-400">
         {tag
           ? "按标签从目录快照里筛选。切到「全部」可浏览全量索引，按 id 倒序即新作在前。"
           : "中文源，页图由墨页代理解密直出。全量索引按收录顺序倒排，新作在前；按标签可切到人工整理的分类。"}
       </p>
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div className="relative mt-3">
+        <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="在 17 万部里搜标题"
+          className="w-full rounded-lg border border-white/12 bg-ink-850 py-2 pl-8 pr-3 text-[13px] text-ink-100 placeholder:text-ink-500 focus:border-white/30 focus:outline-none"
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
         {["", ...MANWA_TAGS].map((name) => (
           <button
             key={name || "all"}
@@ -773,7 +794,9 @@ function ManwaView({
       {loading ? (
         <div className="py-16 text-center text-sm text-ink-400">正在读取目录…</div>
       ) : items.length === 0 ? (
-        <div className="py-16 text-center text-sm text-ink-400">这个标签下暂时没有作品。</div>
+        <div className="py-16 text-center text-sm text-ink-400">
+          {needle ? `没找到标题含「${needle}」的作品。` : "这个标签下暂时没有作品。"}
+        </div>
       ) : (
         <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">
           {items.map((entry) => (
@@ -798,7 +821,7 @@ function ManwaView({
         </div>
       )}
 
-      {pages > 1 && (
+      {pages > 1 && !needle && (
         <div className="mt-6 flex items-center justify-center gap-3 text-[12px] text-ink-300">
           <button
             type="button"

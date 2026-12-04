@@ -1925,15 +1925,30 @@ app.get("/mw/catalog", (context) => {
 });
 
 const mwCatalog = async (context: Context) => {
-  const query = (context.req.query("q") ?? "").trim().toLowerCase();
+  const query = (context.req.query("q") ?? "").trim();
   const tag = (context.req.query("tag") ?? "").trim();
   const page = Math.max(1, Number.parseInt(context.req.query("page") ?? "1", 10) || 1);
   const size = Math.min(60, Math.max(1, Number.parseInt(context.req.query("size") ?? "40", 10) || 40));
-  // 带标签或关键词时走目录快照（只有它带 tags / author 字段）；
-  // 纯浏览（无 tag 无 q）走全量索引 —— 那才是「全站所有资源」，约 17 万部。
-  if (!tag && !query) {
+  // 三档分流：
+  //   带 tag      → 目录快照（只有它带 tags 字段）
+  //   只有 q      → 全量索引（17 万部，覆盖目录快照搜不到的长尾）
+  //   都没有      → 全量索引，按 id 倒序浏览（新作在前）
+  if (!tag) {
     const index = await mwFullIndex(context);
     if (index) {
+      if (query) {
+        // 全量索引上的关键词检索直接复用 mwFullSearch 的打分。取到 200 条封顶，
+        // 前端固定在第一页展示，所以 total 报「实际命中条数」而不是分页上界。
+        const hits = await mwFullSearch(context, query, 200);
+        return context.json({
+          total: hits.length,
+          page: 1,
+          size,
+          count: index.count,
+          scope: "all",
+          items: hits.slice(0, size),
+        });
+      }
       // id 是上游递增分配的（封面月份也随时间往后走），所以倒序遍历＝新作在前。
       const start = (page - 1) * size;
       const items: ReturnType<typeof row>[] = [];
@@ -1961,10 +1976,11 @@ const mwCatalog = async (context: Context) => {
   let rows = snapshot.items;
   if (tag) rows = rows.filter((item) => item.tags.includes(tag));
   if (query) {
+    const needle = query.toLowerCase();
     rows = rows
       .map((item) => ({
         item,
-        score: item.title.toLowerCase().includes(query) ? 0 : item.author.toLowerCase().includes(query) ? 2 : 9,
+        score: item.title.toLowerCase().includes(needle) ? 0 : item.author.toLowerCase().includes(needle) ? 2 : 9,
       }))
       .filter((row) => row.score < 9)
       .sort((a, b) => a.score - b.score)

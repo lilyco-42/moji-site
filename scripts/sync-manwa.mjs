@@ -4,6 +4,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decodeEntities as decode } from "./lib/entities.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = resolve(ROOT, "public/manwa.json");
@@ -12,72 +13,6 @@ const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const PAGE_SIZE = 100;
 const CONCURRENCY = 4;
-
-// 上游标题里混着命名实体（&ldquo; &mdash; &times; &hellip; …），只解数字实体会让
-// 149 部作品的标题带着 &ldquo; 原样显示。这里把常见的全列上，未知实体原样保留。
-const NAMED = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ldquo: "\u201c",
-  rdquo: "\u201d",
-  lsquo: "\u2018",
-  rsquo: "\u2019",
-  mdash: "\u2014",
-  ndash: "\u2013",
-  hellip: "\u2026",
-  middot: "\u00b7",
-  bull: "\u2022",
-  times: "\u00d7",
-  divide: "\u00f7",
-  hearts: "\u2665",
-  Omega: "\u03a9",
-  omega: "\u03c9",
-  alpha: "\u03b1",
-  beta: "\u03b2",
-  deg: "\u00b0",
-  copy: "\u00a9",
-  reg: "\u00ae",
-  trade: "\u2122",
-  larr: "\u2190",
-  rarr: "\u2192",
-  uarr: "\u2191",
-  darr: "\u2193",
-  ne: "\u2260",
-  le: "\u2264",
-  ge: "\u2265",
-  plusmn: "\u00b1",
-  Oslash: "\u00d8",
-  oslash: "\u00f8",
-  ouml: "\u00f6",
-  auml: "\u00e4",
-  Eacute: "\u00c9",
-  eacute: "\u00e9",
-  egrave: "\u00e8",
-  dagger: "\u2020",
-  Dagger: "\u2021",
-  nabla: "\u2207",
-  Aacute: "\u00c1",
-  iacute: "\u00ed",
-  oacute: "\u00f3",
-  uacute: "\u00fa",
-  szlig: "\u00df",
-  ccedil: "\u00e7",
-  ntilde: "\u00f1",
-  frac12: "\u00bd",
-  frac14: "\u00bc",
-  laquo: "\u00ab",
-  raquo: "\u00bb",
-};
-
-const decode = (value) =>
-  String(value ?? "")
-    .replace(/&([a-zA-Z]+);/g, (all, name) => NAMED[name] ?? all)
-    .replace(/&#x([0-9a-f]+);/gi, (_all, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_all, code) => String.fromCodePoint(Number(code)));
 
 const fetchPage = async (page, attempt = 0) => {
   try {

@@ -23,6 +23,7 @@
 | `scripts/deploy-from-actions.sh` | 拉 GitHub Actions 的 `dist` 产物，用本机 wrangler 登录态发布 |
 | `scripts/build-search-shards.mjs` | 把 10.8 万条目录 + 漫蛙 15,188 部切成按首字符分桶的 `public/search/*.json`，并生成汉字二元组索引 `cjk.json`，给 Functions 挂掉时兜底 |
 | `scripts/sync-manwa.mjs` | 抓漫蛙目录快照到 `public/manwa.json`（152 页，15,188 部，带 tags/author） |
+| `scripts/sync-manwa-full.mjs` | 按 id 枚举漫蛙全站到 `public/manwa-all.txt`（172,721 部 / 13.91 MB，只有 id+标题+封面键） |
 | `scripts/sync-manwa-full.mjs` | 按 id 枚举漫蛙全站真实库存到 `public/manwa-all.txt`（约 17 万部，`id\ttitle\tcoverKey` 每行一条） |
 | `functions/api/_lib/manwa-full.ts` | 全量索引的解析与封面键还原（`parseMwFullIndex` / `mwFullCoverUrl`） |
 | `supabase/migrations/` | Postgres 版 schema（目录只读 + 许愿落库 + 检索函数），双后端共用字段名 |
@@ -72,18 +73,18 @@ token 未配时用本机登录态发布 Actions 产物：`scripts/deploy-from-ac
 
 在线试读源按语言分流：
 
-- **中文 → 漫蛙**（`manwauu.cc`，15,188 部）。`/api/search` 与 `/api/md/find` 遇到含汉字的查询先问漫蛙，
+- **中文 → 漫蛙**（`manwauu.cc`，全站 172,721 部）。`/api/search` 与 `/api/md/find` 遇到含汉字的查询先问漫蛙，
   `/api/mw/find|series|chapter|catalog` 是它的专用路由，`#/manwa` 是全站标签浏览页。
   页图是 **AES-256-CBC 加密**的 WebP：前 16 字节是 IV，密钥 `0B6666A0-BB59-1381-B746-a0E4C9AC`
   （来自 `https://manwauu.cc/static/assets/js/base.js` 的 `BaseUtil.AES_KEY`，取前 32 字节），
   解密在 `/api/md/img/u_<base64url>` 代理里用 WebCrypto 完成，客户端只拿到明文。
   目录快照 `public/manwa.json` 由 `node scripts/sync-manwa.mjs` 抓取（152 页 × 100 条）。
-  **但 `/api/cate` 不是全量**：`GET /api/comic/<id>` 从 1 到 173,494 连续可枚举，抽样命中率 99%，
-  真实库存约 17 万部。全量索引 `public/manwa-all.txt` 由 `node scripts/sync-manwa-full.mjs` 生成
-  （40 并发约 30 req/s，60–80 分钟；支持 `--from` 离线重建），每行 `id\ttitle\tcoverKey`，
-  封面只存月份字符即可还原（95% 是 `<cdn>/en_images/<月>/cover/<id>.jpg`）。
-  `/api/mw/catalog` 无 tag 无 q 时走全量索引（`scope: "all"`，按 id 倒序＝新作在前），
-  带 tag/q 时走目录快照（`scope: "tag"`）。
+  **但 `/api/cate` 不是全量**：`GET /api/comic/<id>` 从 1 到 173,494 连续可枚举，抽样命中率 99%。
+  全量索引 `public/manwa-all.txt` 由 `node scripts/sync-manwa-full.mjs` 生成
+  （40 并发约 33 req/s，88 分钟；支持 `--from` 离线重建），实测 **172,721 部 / 13.91 MB**，
+  每行 `id\ttitle\tcoverKey`，封面只存月份字符即可还原（95% 是 `<cdn>/en_images/<月>/cover/<id>.jpg`）。
+  按行切分解析 72 ms、常驻约 25 MB。`/api/mw/catalog` 带 tag 走目录快照（`scope: "tag"`），
+  带 q 或无参走全量索引（`scope: "all"`，无参时按 id 倒序＝新作在前）。
 - **英文 / 日文 → Weeb Central**（`/api/md/find|series|chapter|img`，搜索 → 全章节表 → 页图代理）。
 - MangaDex 作为兜底。它的 `translatedLanguage` 必须是 `^[a-z]{2}(-[a-z]{2})?$`，
   `zh-hans` / `zh-hant` 会被判 400，整条 feed 直接空。

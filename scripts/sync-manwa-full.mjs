@@ -25,6 +25,7 @@
 //   MAX_ID=173494 CONCURRENCY=40 node scripts/sync-manwa-full.mjs
 import { createWriteStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { decodeEntities } from "./lib/entities.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const ORIGIN = process.env.MW_ORIGIN ?? "https://manwauu.cc";
@@ -135,7 +136,7 @@ const build = () => {
   const ids = [...best.keys()].sort((left, right) => left - right);
   const lines = ids.map((id) => {
     const record = best.get(id);
-    const title = String(record.title).replace(/[\t\n\r]/g, " ").trim();
+    const title = decodeEntities(record.title).replace(/[\t\n\r]/g, " ").trim();
     return `${id}\t${title}\t${coverKey(record.cover, id)}`;
   });
   const body = lines.join("\n") + "\n";
