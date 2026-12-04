@@ -5,7 +5,7 @@ import { deriveKey } from "altcha-lib/algorithms/sha";
 import { memoGet, memoOnce, memoSet } from "./_lib/memo";
 import { withEdgeCache } from "./_lib/edge";
 import { fetchWithRetry, isFailure } from "./_lib/upstream";
-import { mwFullCoverUrl, parseMwFullIndex, type MwFullIndex } from "./_lib/manwa-full";
+import { mwFullCoverUrl, mwFullPosition, parseMwFullIndex, parseMwTagIndex, type MwFullIndex } from "./_lib/manwa-full";
 import {
   CATALOG_CACHE_SECONDS,
   FIND_CHAPTER_BUDGET,
@@ -440,6 +440,14 @@ const mwFullIndex = async (context: Context): Promise<MwFullIndex | null> =>
   memoOnce<MwFullIndex | null>("mw-full-index", 1800, async () => {
     const text = await assetText(context, "/manwa-all.txt");
     return text ? parseMwFullIndex(text) : null;
+  });
+
+// 标签倒排（13 个 UI 标签 → id 列表，约 280 KB）。目录快照只有 1.5 万部，
+// 按它筛标签会漏掉九成长尾，所以标签浏览也改走全量索引。
+const mwTagIndex = async (context: Context): Promise<Map<string, Int32Array> | null> =>
+  memoOnce<Map<string, Int32Array> | null>("mw-tag-index", 1800, async () => {
+    const text = await assetText(context, "/manwa-tags.txt");
+    return text ? parseMwTagIndex(text) : null;
   });
 
 // 全量索引上的打分：与 mwLocalSearch 同一套规则，只是数据源换成 17 万部、没有作者字段。
@@ -1929,48 +1937,71 @@ const mwCatalog = async (context: Context) => {
   const tag = (context.req.query("tag") ?? "").trim();
   const page = Math.max(1, Number.parseInt(context.req.query("page") ?? "1", 10) || 1);
   const size = Math.min(60, Math.max(1, Number.parseInt(context.req.query("size") ?? "40", 10) || 40));
-  // 三档分流：
-  //   带 tag      → 目录快照（只有它带 tags 字段）
-  //   只有 q      → 全量索引（17 万部，覆盖目录快照搜不到的长尾）
-  //   都没有      → 全量索引，按 id 倒序浏览（新作在前）
-  if (!tag) {
-    const index = await mwFullIndex(context);
-    if (index) {
-      if (query) {
-        // 全量索引上的关键词检索直接复用 mwFullSearch 的打分。取到 200 条封顶，
-        // 前端固定在第一页展示，所以 total 报「实际命中条数」而不是分页上界。
-        const hits = await mwFullSearch(context, query, 200);
-        return context.json({
-          total: hits.length,
-          page: 1,
-          size,
-          count: index.count,
-          scope: "all",
-          items: hits.slice(0, size),
-        });
+  const index = await mwFullIndex(context);
+
+  // 全量索引优先：它是「全站所有资源」的唯一口径（17.2 万部）。
+  // 目录快照只有 1.5 万部，仅当全量索引或标签倒排缺失时兜底。
+  if (index) {
+    if (query) {
+      // 关键词检索：全量索引打分，取前 200 条；前端固定第一页，所以 total 报实际命中数。
+      let hits = await mwFullSearch(context, query, 200);
+      if (tag) {
+        const ids = (await mwTagIndex(context))?.get(tag);
+        if (ids) {
+          const allowed = new Set(Array.from(ids, (id) => MW_PREFIX + id));
+          hits = hits.filter((entry) => allowed.has(entry[0]));
+        }
       }
-      // id 是上游递增分配的（封面月份也随时间往后走），所以倒序遍历＝新作在前。
-      const start = (page - 1) * size;
-      const items: ReturnType<typeof row>[] = [];
-      for (let offset = start; offset < Math.min(index.count, start + size); offset += 1) {
-        const position = index.count - 1 - offset;
-        if (position < 0) break;
-        items.push(
-          row({
-            id: MW_PREFIX + index.ids[position],
-            title: index.titles[position],
-            year: 0,
-            popularity: 0,
-            cover: mwCoverProxy(mwFullCoverUrl(index, position)),
-            source: "manwa",
-          }),
-        );
-      }
-      return context.json({ total: index.count, page, size, count: index.count, scope: "all", items });
+      return context.json({ total: hits.length, page: 1, size, count: index.count, scope: "all", items: hits.slice(0, size) });
     }
+
+    // 标签浏览：走倒排 id 列表，倒序即新作在前。
+    if (tag) {
+      const ids = (await mwTagIndex(context))?.get(tag);
+      if (ids) {
+        const start = (page - 1) * size;
+        const items: ReturnType<typeof row>[] = [];
+        for (let offset = start; offset < Math.min(ids.length, start + size); offset += 1) {
+          const id = ids[ids.length - 1 - offset];
+          if (!id) continue;
+          const position = mwFullPosition(index, id);
+          if (position < 0) continue;
+          items.push(
+            row({
+              id: MW_PREFIX + id,
+              title: index.titles[position] ?? "",
+              year: 0,
+              popularity: 0,
+              cover: mwCoverProxy(mwFullCoverUrl(index, position)),
+              source: "manwa",
+            }),
+          );
+        }
+        return context.json({ total: ids.length, page, size, count: index.count, scope: "tag", items });
+      }
+    }
+
+    // 纯浏览：id 是上游递增分配的（封面月份也随时间往后走），倒序遍历＝新作在前。
+    const start = (page - 1) * size;
+    const items: ReturnType<typeof row>[] = [];
+    for (let offset = start; offset < Math.min(index.count, start + size); offset += 1) {
+      const position = index.count - 1 - offset;
+      if (position < 0) break;
+      items.push(
+        row({
+          id: MW_PREFIX + index.ids[position],
+          title: index.titles[position],
+          year: 0,
+          popularity: 0,
+          cover: mwCoverProxy(mwFullCoverUrl(index, position)),
+          source: "manwa",
+        }),
+      );
+    }
+    return context.json({ total: index.count, page, size, count: index.count, scope: "all", items });
   }
-  // 快照只在 isolate 首次用到时解析一次（mwSnapshot 内做 memoOnce），
-  // 配合 withEdgeCache 的分页结果缓存，翻页不再重复解析 3 MB。
+
+  // 兜底：全量索引缺失时用目录快照（带 tags / author，能按标签筛但只有 1.5 万部）。
   const snapshot = await mwSnapshot(context);
   if (!snapshot) return context.json({ error: "catalog missing" }, 503);
   let rows = snapshot.items;

@@ -13,6 +13,9 @@
 /manwa-all.txt
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
   Content-Type: text/plain; charset=utf-8
+/manwa-tags.txt
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+  Content-Type: text/plain; charset=utf-8
 /search/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
   Content-Type: application/json; charset=utf-8

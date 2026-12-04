@@ -39,6 +39,11 @@ const UA =
 // 九个已知的封面月份目录，顺序即 coverKey 的 a..i。
 const MONTHS = ["20254", "20255", "202512", "202601", "202602", "202603", "202604", "202605", "202608"];
 const CDN = "https://tu.mhttu.cc";
+// 与 src/main.tsx 的 MANWA_TAGS 一致。UI 只暴露这几个标签，所以只给它们建
+// 「标签 → id 列表」倒排（13 个标签覆盖 5.4 万条归属，约 0.3 MB）；
+// 其余标签仍走 public/manwa.json 快照，不为了长尾多背几 MB。
+const TAG_KEYS = ["恋爱", "冒险", "奇幻", "搞笑", "热血", "都市", "古风", "校园", "纯爱", "悬疑", "治愈", "国漫", "日漫"];
+const TAG_OUT = process.env.TAG_OUT ?? join(root, "public/manwa-tags.txt");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -143,6 +148,21 @@ const build = () => {
   writeFileSync(OUT, body);
   const stats = { entries: lines.length, bytes: Buffer.byteLength(body) };
   console.log(`wrote ${OUT}: ${stats.entries} works, ${(stats.bytes / 1048576).toFixed(2)} MB`);
+
+  // 标签倒排：一行一个标签，`<标签>\t<id,id,...>`。id 升序，客户端按 id 倒序展示。
+  const buckets = new Map(TAG_KEYS.map((tag) => [tag, []]));
+  for (const id of ids) {
+    const tags = String(best.get(id).tags ?? "");
+    if (!tags) continue;
+    for (const tag of TAG_KEYS) {
+      if (tags.includes(tag)) buckets.get(tag).push(id);
+    }
+  }
+  const tagBody = TAG_KEYS.map((tag) => `${tag}\t${buckets.get(tag).join(",")}`).join("\n") + "\n";
+  writeFileSync(TAG_OUT, tagBody);
+  const tagStats = { tags: TAG_KEYS.length, bytes: Buffer.byteLength(tagBody) };
+  console.log(`wrote ${TAG_OUT}: ${tagStats.tags} tags, ${(tagStats.bytes / 1024).toFixed(0)} KB`);
+  stats.tagBytes = tagStats.bytes;
   return stats;
 };
 

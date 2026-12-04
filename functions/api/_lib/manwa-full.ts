@@ -72,3 +72,41 @@ export const mwFullCoverUrl = (index: MwFullIndex, position: number): string => 
   if (stored.startsWith("!")) return `${MwFullCdn}/en_images/${stored.slice(1)}`;
   return "";
 };
+
+// 标签倒排（scripts/sync-manwa-full.mjs 同时生成 public/manwa-tags.txt）。
+// 一行一个标签：`<标签>\t<id,id,...>`，id 升序。只覆盖 UI 暴露的 13 个标签，
+// 约 280 KB —— 目录快照只有 1.5 万部，按它筛标签会漏掉 9 成的长尾作品。
+export const parseMwTagIndex = (text: string): Map<string, Int32Array> => {
+  const result = new Map<string, Int32Array>();
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    const tab = line.indexOf("\t");
+    if (tab < 0) continue;
+    const tag = line.slice(0, tab);
+    const body = line.slice(tab + 1);
+    if (!tag || !body) continue;
+    const parts = body.split(",");
+    const list = new Int32Array(parts.length);
+    let count = 0;
+    for (const part of parts) {
+      const id = Number(part);
+      if (Number.isFinite(id) && id > 0) list[count++] = id;
+    }
+    result.set(tag, list.subarray(0, count));
+  }
+  return result;
+};
+
+// ids 是升序的，所以按 id 定位用二分，不需要再建一份 17 万条的 Map。
+export const mwFullPosition = (index: MwFullIndex, id: number): number => {
+  let low = 0;
+  let high = index.count - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const value = index.ids[mid]!;
+    if (value === id) return mid;
+    if (value < id) low = mid + 1;
+    else high = mid - 1;
+  }
+  return -1;
+};
