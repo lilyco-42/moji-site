@@ -34,6 +34,17 @@ const escape = (value: string): string => value.replace(/[%_]/g, (match) => `\\$
 
 // 首页建议词与常见中文译名先映射到目录里的英文/日文原题，再走检索。
 // 只做精确整词映射，避免把「巨人」这类泛词误判成《进击的巨人》。
+// 太通用的词不能当"同名证据"，否则任意两部作品的标题都会撞上。
+const STOP_TOKENS = new Set([
+  "about", "after", "again", "against", "another", "before", "beginning", "between", "brother", "chronicle",
+  "comedy", "complete", "darkness", "diamond", "dreams", "ending", "eternal", "fantasy", "forever", "friends",
+  "garden", "girls", "heaven", "history", "horizon", "hunter", "island", "journey", "legend", "little",
+  "lovers", "manga", "memory", "miracle", "monster", "mystery", "nobody", "paradise", "perfect", "phantom",
+  "please", "princess", "promise", "rebirth", "remember", "requiem", "romance", "school", "season", "secret",
+  "shadows", "silence", "sisters", "society", "special", "spirit", "spring", "stories", "summer", "sunshine",
+  "teacher", "theater", "tonight", "treasure", "twilight", "vampire", "version", "winter", "without", "wonder",
+  "world", "yellow",
+]);
 const QUERY_ALIASES: Record<string, string> = {
   "进击的巨人": "attack on titan",
   "进击的巨人 attack on titan": "attack on titan",
@@ -56,6 +67,14 @@ const QUERY_ALIASES: Record<string, string> = {
   "刀剑神域": "sword art online",
   "黑色五叶草": "black clover",
   "博人传": "boruto",
+  // 英文译名与上游写法不一致、又没有共同词的作品，直接给一条人工映射。
+  // （"I sold my life for ten thousand yen per year." 的英文版名是 Three Days of Happiness）
+  "i sold my life for ten thousand yen per year.": "three days of happiness",
+  "i sold my life for ten thousand yen per year": "three days of happiness",
+  "jumyou wo kaitotte moratta ichinen ni tsuki ichimanen de": "three days of happiness",
+  "three days of happiness": "three days of happiness",
+  "please don't bully me, nagatoro": "nagatoro",
+  "ijiranaide, nagatoro-san": "nagatoro",
 };
 const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
@@ -1003,6 +1022,7 @@ app.get("/md/find", async (context) => {
   const baseTitle = canonicalQuery(title) || title;
   const wanted = normalize(baseTitle);
   const wantedHead = firstToken(baseTitle);
+  const wantedTokens = tokens(baseTitle);
   // 罗马字拼法常有出入（Bungou / Bungo），首词差一个字母以内算同一个词。
   const editWithin = (a: string, b: string, limit: number): boolean => {
     if (a === b) return true;
@@ -1037,6 +1057,12 @@ app.get("/md/find", async (context) => {
     if (name === wanted) return 0;
     if (name.startsWith(wanted) || wanted.startsWith(name)) return 1;
     const head = firstToken(hit);
+    // 别名差异极大但共有一个长专名（"Please don't bully me, Nagatoro" → "Don't Toy With Me, Miss Nagatoro"）：
+    // 只认长度 ≥ 6 且不是通用词的共同词，否则 "Love Song for Illusion" 会冒充 "Love is an Illusion!"。
+    // 只在「查询本身就是一个专名」时启用（"Nagatoro" → "Don't Toy With Me, Miss Nagatoro"）；
+    // 多词标题一旦放行共同词，"Love is an Illusion!" 会被 "Love Song for Illusion" 顶替。
+    const common = tokens(hit).filter((word) => word.length >= 6 && !STOP_TOKENS.has(word) && wantedTokens.includes(word));
+    if (common.length && wantedTokens.length === 1) return 2;
     if (!wantedHead || !head) return 3;
     if (!editWithin(head, wantedHead, 1)) return 3;
     // 首词对上之后，剩下的词还得有一边完整包含另一边，

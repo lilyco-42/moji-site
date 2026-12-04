@@ -53,3 +53,23 @@ scripts/deploy-from-actions.sh <run-id> # 指定 run
 `functions/api/[[route]].ts` 里 `/md/find`、`/md/series/:id`、`/md/chapter/:id`、`/md/img/:id/:file`
 优先走 Weeb Central（搜索 → 全章节表 → 章节页图 → 图片代理），MangaDex 作为兜底。
 注意 MangaDex 的语言码必须是 `^[a-z]{2}(-[a-z]{2})?$`，`zh-hans` 之类会 400。
+
+## 源解析：标题变体与近似命中
+
+`/api/md/find` 的顺序是 **Weeb Central 优先，MangaDex 兜底**，两者都拿不到才返回 `total: 0`。
+
+1. `canonicalQuery()` 先查 `QUERY_ALIASES`（中文译名、以及英文版名与上游写法完全无关的作品，例如
+   `I sold my life for ten thousand yen per year.` → `Three Days of Happiness`）。
+2. `wcQueries()` 生成最多 8 个变体：原写法 → 冒号换空格 → 冒号前主标题 → 去括号 → 首词 →
+   最长的词（含去连字符、去后缀）→ 逐词砍尾。上游只认它自己的标题写法，这一步是命中率的关键。
+3. 每个变体取前 2 个候选，全局最多 9 次 `wcChapters`，第一个有章节的结果就返回。
+4. `titleScore()` 给候选打分，**分数 3 一律丢弃**（宁可显示"暂无"，也不拿别的作品冒充）：
+   - `0` 归一化后全等
+   - `1` 互为前缀（`Fairy Tail Plus` → `Fairy Tail`）
+   - `2` 首词相同或差一个字母，且剩余词短边全部包含于长边（`Bungou` → `Bungo`）；
+     或查询本身是单个专名且与候选共有长度 ≥ 6 的非通用词（`Nagatoro` → `Don't Toy With Me, Miss Nagatoro`）
+   - `3` 丢弃
+
+分数 > 0 时接口返回 `approx: true`，前端在"在线试读"那行标注「按近似标题「…」命中」。
+top 120 商业作品实测：110 部可读，3 部明确无源（`Something About Us`、`Love is an Illusion!`、
+`The Last: Naruto the Movie` —— 上游确实没有收录）。
