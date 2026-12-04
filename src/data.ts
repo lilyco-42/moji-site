@@ -256,6 +256,9 @@ export type MdSeries = {
   title?: string;
   cover?: string;
   author?: string;
+  tags?: string;
+  intro?: string;
+  status?: number;
   source?: string;
   approx?: boolean;
   chapters: MdChapter[];
@@ -296,6 +299,7 @@ export const mdLangLabel = (lang: string): string => {
     ja: "日",
     "ko-ro": "韩",
     raw: "英",
+    zh: "中文",
   };
   return map[lang] ?? lang;
 };
@@ -355,11 +359,127 @@ async function wordCandidates(query: string, cap = 48): Promise<Posting[]> {
   return (full.length ? full : ranked).slice(0, cap).map((item) => item.posting);
 }
 
+// ---- 汉字二元组索引 ----
+// 中文没有词边界，拉丁词索引对「欺妻复欺妻」这类查询完全无效；
+// public/search/cjk.json 存 二元组 -> postings，取前两个二元组求交即可召回同字异序标题。
+type CjkIndex = Record<string, Posting[]>;
+
+let cjkPromise: Promise<CjkIndex> | null = null;
+
+export function loadCjkIndex(): Promise<CjkIndex> {
+  if (cjkPromise) return cjkPromise;
+  cjkPromise = fetch("/search/cjk.json")
+    .then((response) => {
+      if (!response.ok) throw new Error(`cjk ${response.status}`);
+      return response.json() as Promise<CjkIndex>;
+    })
+    .catch((error) => {
+      cjkPromise = null;
+      throw error;
+    });
+  return cjkPromise;
+}
+
+const cjkGrams = (text: string): string[] => {
+  const chars = text.replace(/[^\u4e00-\u9fff]/g, "");
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i + 1 < chars.length; i += 1) {
+    const gram = chars.slice(i, i + 2);
+    if (seen.has(gram)) continue;
+    seen.add(gram);
+    out.push(gram);
+  }
+  return out;
+};
+
+// 字符多重集重合度：真名《欺妻复妻欺》与查询《欺妻复欺妻》字全同只是顺序不同 → 1.0
+const cjkOverlap = (query: string, title: string): number => {
+  const wanted = query.replace(/[^\u4e00-\u9fff]/g, "").split("");
+  if (!wanted.length) return 0;
+  const pool = new Map<string, number>();
+  for (const char of title.replace(/[^\u4e00-\u9fff]/g, "")) pool.set(char, (pool.get(char) ?? 0) + 1);
+  let hit = 0;
+  for (const char of wanted) {
+    const left = pool.get(char) ?? 0;
+    if (left > 0) {
+      hit += 1;
+      pool.set(char, left - 1);
+    }
+  }
+  return hit / wanted.length;
+};
+
+const cjkCandidates = async (query: string, cap = 48): Promise<Posting[]> => {
+  const grams = cjkGrams(query);
+  if (!grams.length) return [];
+  let index: CjkIndex;
+  try {
+    index = await loadCjkIndex();
+  } catch {
+    return [];
+  }
+  const lists = grams.map((gram) => index[gram] ?? []).filter((list) => list.length);
+  if (!lists.length) return [];
+  if (lists.length === 1) return (lists[0] ?? []).slice(0, cap);
+  // 用最短的两张表求交，命中「同字异序」这类标题
+  const sorted = [...lists].sort((left, right) => left.length - right.length).slice(0, 2);
+  const keyOf = (posting: Posting): string => posting[0] + "#" + posting[1];
+  const small = new Set(sorted[0]!.map(keyOf));
+  const hit = sorted[1]!.filter((posting) => small.has(keyOf(posting)));
+  if (hit.length) return hit.slice(0, cap);
+  const union = new Map<string, Posting>();
+  for (const list of lists) for (const posting of list) union.set(keyOf(posting), posting);
+  return [...union.values()].slice(0, cap);
+};
+
+// 中文查询专用：二元组召回 → 分片解引用 → 字符重合度排序。
+export async function localSearchCjk(query: string, limit = 40): Promise<Entry[]> {
+  const postings = await cjkCandidates(query);
+  if (!postings.length) return [];
+  const buckets = new Map<string, number[]>();
+  for (const [bucket, index] of postings) {
+    const list = buckets.get(bucket);
+    if (list) list.push(index);
+    else buckets.set(bucket, [index]);
+  }
+  const rows = new Map<string, Entry[]>();
+  await Promise.all(
+    [...buckets.keys()].map(async (bucket) => {
+      try {
+        rows.set(bucket, await loadShard(bucket));
+      } catch {
+        rows.set(bucket, []);
+      }
+    }),
+  );
+  const scored: { entry: Entry; score: number }[] = [];
+  const seen = new Set<string>();
+  for (const [bucket, indexes] of buckets) {
+    const list = rows.get(bucket) ?? [];
+    for (const index of indexes) {
+      const entry = list[index];
+      if (!entry || seen.has(entry[0])) continue;
+      seen.add(entry[0]);
+      const overlap = cjkOverlap(query, entry[1]);
+      if (overlap < 0.5) continue;
+      scored.push({ entry, score: overlap * 1000 + (entry[1] === query ? 500 : 0) });
+    }
+  }
+  scored.sort((left, right) => right.score - left.score);
+  return scored.slice(0, limit).map((row) => row.entry);
+}
+
 // 分片检索升级版：词索引给候选 → 首字符分片解引用 → 统一打分。
 // 纯 CJK 或短于 3 字符的查询没有词条，直接走单桶分片。
 export async function localSearchWords(query: string, limit = 40): Promise<Entry[]> {
   const needle = canonicalQuery(query).toLowerCase();
   if (!needle) return [];
+  // 纯中文查询走二元组索引；拉丁查询仍用词索引。
+  if (/[\u4e00-\u9fff]/.test(needle)) {
+    const cjk = await localSearchCjk(needle, limit);
+    if (cjk.length) return cjk;
+  }
   const home = shardBucket(needle);
   const [shard, postings] = await Promise.all([
     loadShard(home).catch(() => [] as Entry[]),
@@ -423,9 +543,21 @@ export const MEDIA_BASE = "https://media.lilyco42.top";
 
 export const coverUrl = (stem: string): string => {
   if (stem.startsWith("http://") || stem.startsWith("https://")) return stem;
+  // /api/** 是本站函数（漫蛙封面与页图都走 /api/md/img 代理），不能拼媒体域。
+  if (stem.startsWith("/api/")) return stem;
   if (stem.startsWith("/")) return MEDIA_BASE + stem;
   return `${MEDIA_BASE}/covers/${stem}.avif`;
 };
 
 export const sourceLabel = (source: string): string =>
-  source === "kitsu" ? "Kitsu" : source === "mangadex" ? "MangaDex" : source === "readable" ? "可读全文" : source;
+  source === "kitsu"
+    ? "Kitsu"
+    : source === "mangadex"
+      ? "MangaDex"
+      : source === "readable"
+        ? "可读全文"
+        : source === "manwa"
+          ? "漫蛙"
+          : source === "weebcentral"
+            ? "Weeb Central"
+            : source;

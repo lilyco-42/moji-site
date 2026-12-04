@@ -73,3 +73,48 @@ scripts/deploy-from-actions.sh <run-id> # 指定 run
 分数 > 0 时接口返回 `approx: true`，前端在"在线试读"那行标注「按近似标题「…」命中」。
 top 120 商业作品实测：110 部可读，3 部明确无源（`Something About Us`、`Love is an Illusion!`、
 `The Last: Naruto the Movie` —— 上游确实没有收录）。
+
+## 中文源：漫蛙（manwauu.cc）
+
+英文/日文走 Weeb Central，中文走漫蛙，两条链路的形态完全一致（搜索 → 章节表 → 页图代理），
+只是漫蛙多一层解密。
+
+### 协议
+
+| 用途 | 请求 |
+| --- | --- |
+| 搜索 | `GET https://manwauu.cc/api/search?type=mh&page=1&pageSize=20&keyword=<urlencoded>` |
+| 全站目录 | `POST https://manwauu.cc/api/cate?category=comic`，body `{"page":{"page":N,"pageSize":100},"comic":{}}`，`total` 恒 15,188 |
+| 详情 | `GET https://manwauu.cc/api/comic/<comicId>` |
+| 章节表 | `GET https://manwauu.cc/api/comic/<comicId>/chapters`（正序，`picCount` 即页数） |
+| 页图 | `GET https://manwauu.cc/api/comic/image/<chapterId>?page=N&page_size=100` |
+| 上一话/下一话 | `GET https://manwauu.cc/api/comic/chapter/info/<chapterId>` |
+
+UA 用桌面 Chrome；`/static/gg.js` 是反爬探针（跳 `qiq15od.com:8005`），不要执行它。
+
+### 页图是 AES-256-CBC 加密的 WebP
+
+`https://tu.mhttu.cc/en_images/.../*.jpg` 直接下载得到的是密文（无图片魔数、字节均匀分布）。
+解密规则来自 `https://manwauu.cc/static/mh/js/chapter.js`：
+
+```
+iv         = buffer[0..16]
+ciphertext = buffer[16..]
+key        = TextEncoder().encode(BaseUtil.AES_KEY).slice(0, 32)   // AES-256-CBC
+plaintext  = AES-CBC-Decrypt(key, iv, ciphertext)                  // 得到 RIFF/WEBP
+```
+
+`AES_KEY` 在 `https://manwauu.cc/static/assets/js/base.js`：`0B6666A0-BB59-1381-B746-a0E4C9AC`。
+站点在 `/api/md/img/u_<base64url>` 代理里用 WebCrypto 解密后再返回，客户端只看到明文 WebP。
+
+三套 CDN 等价可互为备份（证书都有效，无 Referer 校验）：
+`tu.mhttu.cc`、`tu.mwzu.cc`、`52.128.238.250:5367`、`38.246.114.12:8067`。
+
+### 目录快照
+
+```bash
+node scripts/sync-manwa.mjs      # 152 页 × 100 条 → public/manwa.json（15,188 部，约 3 MB）
+node scripts/build-search-shards.mjs   # 注入分片 + 生成 cjk.json
+```
+
+`/api/mw/catalog` 读快照并在边缘缓存一天，所以标签浏览不依赖上游可用性。

@@ -21,7 +21,8 @@
 | `scripts/rewrite-media-urls.mjs` | 构建时把 catalog / readable 里的 `/pages/**`、`/covers/**` 改写成媒体域绝对地址（幂等） |
 | `scripts/copy-media.mjs` | 仅本机预览用：把 `media/` 硬链到 `dist/`（`npm run media:local`） |
 | `scripts/deploy-from-actions.sh` | 拉 GitHub Actions 的 `dist` 产物，用本机 wrangler 登录态发布 |
-| `scripts/build-search-shards.mjs` | 把 10.8 万条目录切成按首字符分桶的 `public/search/*.json`，给 Functions 挂掉时兜底；顺手把 `readable.json` 里新加入的可读作品补进分片 |
+| `scripts/build-search-shards.mjs` | 把 10.8 万条目录 + 漫蛙 15,188 部切成按首字符分桶的 `public/search/*.json`，并生成汉字二元组索引 `cjk.json`，给 Functions 挂掉时兜底 |
+| `scripts/sync-manwa.mjs` | 抓漫蛙全站目录到 `public/manwa.json`（152 页，15,188 部） |
 | `supabase/migrations/` | Postgres 版 schema（目录只读 + 许愿落库 + 检索函数），双后端共用字段名 |
 | `pages-proxy/index.js` | Worker：`moji.lilyco42.top/*` 反代到 `moji-1cx.pages.dev` |
 | `media-worker/index.js` | Worker：`media.lilyco42.top/*` 给 R2 桶加 Cache API 缓存与 Range 支持 |
@@ -67,9 +68,20 @@ npm run deploy         # wrangler pages deploy dist --project-name moji
 `dist` 产物；仓库配了 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` 时 `deploy` job 自动推 Pages。
 token 未配时用本机登录态发布 Actions 产物：`scripts/deploy-from-actions.sh [run-id]`。
 
-在线试读源：`/api/md/find|series|chapter|img` 优先走 Weeb Central（搜索 → 全章节表 → 页图代理），
-MangaDex 作为兜底。MangaDex 的 `translatedLanguage` 必须是 `^[a-z]{2}(-[a-z]{2})?$`，
-`zh-hans` / `zh-hant` 会被判 400，整条 feed 直接空。
+在线试读源按语言分流：
+
+- **中文 → 漫蛙**（`manwauu.cc`，15,188 部）。`/api/search` 与 `/api/md/find` 遇到含汉字的查询先问漫蛙，
+  `/api/mw/find|series|chapter|catalog` 是它的专用路由，`#/manwa` 是全站标签浏览页。
+  页图是 **AES-256-CBC 加密**的 WebP：前 16 字节是 IV，密钥 `0B6666A0-BB59-1381-B746-a0E4C9AC`
+  （来自 `https://manwauu.cc/static/assets/js/base.js` 的 `BaseUtil.AES_KEY`，取前 32 字节），
+  解密在 `/api/md/img/u_<base64url>` 代理里用 WebCrypto 完成，客户端只拿到明文。
+  目录快照 `public/manwa.json` 由 `node scripts/sync-manwa.mjs` 抓取（152 页 × 100 条）。
+- **英文 / 日文 → Weeb Central**（`/api/md/find|series|chapter|img`，搜索 → 全章节表 → 页图代理）。
+- MangaDex 作为兜底。它的 `translatedLanguage` 必须是 `^[a-z]{2}(-[a-z]{2})?$`，
+  `zh-hans` / `zh-hant` 会被判 400，整条 feed 直接空。
+
+中文检索走 `public/search/cjk.json`（汉字二元组索引，1.8 MB），所以「欺妻复欺妻」能命中同字异序的
+《欺妻复妻欺》；拉丁检索仍走 `public/search/words/*.json` 的词索引。
 
 
 ## 邮箱（Cloudflare Email Routing）

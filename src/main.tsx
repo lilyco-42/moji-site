@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AtSign, BookOpen, ChevronRight, Gift, ImageOff, Inbox, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { AtSign, BookOpen, ChevronRight, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
@@ -19,6 +19,7 @@ type Route =
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
+  | { view: "manwa"; tag: string; page: number }
   | { view: "search"; term: string }
   | { view: "series"; id: string }
   | { view: "read"; id: string; chapter: string };
@@ -28,6 +29,12 @@ function parseRoute(hash: string): Route {
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
+  if (parts[0] === "manwa")
+    return {
+      view: "manwa",
+      tag: decodeURIComponent(parts[1] ?? ""),
+      page: Math.max(1, Number.parseInt(parts[2] ?? "1", 10) || 1),
+    };
   if (parts[0] === "search") return { view: "search", term: decodeURIComponent(parts.slice(1).join("/") || "") };
   if (parts[0] === "series" && parts[1]) return { view: "series", id: decodeURIComponent(parts[1]) };
   if (parts[0] === "read" && parts[1])
@@ -135,7 +142,7 @@ export function App() {
     // 而且能命中标题中段和跨桶的词，不是只搜 catalog-lite 的前 2 万条。
     search(term, 40).then((items) => {
       if (!alive) return;
-      if (items) {
+      if (items && items.length) {
         rememberEntries(items);
         setHits(items);
         return;
@@ -211,6 +218,7 @@ export function App() {
         onWish={() => navigate("/request")}
         onInbox={() => navigate("/inbox")}
         onAliases={() => navigate("/aliases")}
+        onManwa={() => navigate("/manwa")}
         onPick={onPick}
       />
 
@@ -230,7 +238,14 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "aliases" ? (
+          {route.view === "manwa" ? (
+            <ManwaView
+              tag={route.tag}
+              page={route.page}
+              onPick={onPick}
+              onPage={(next, tag) => navigate(`/manwa/${encodeURIComponent(tag)}/${next}`)}
+            />
+          ) : route.view === "aliases" ? (
             <AliasesView />
           ) : route.view === "inbox" ? (
             <InboxView />
@@ -268,6 +283,7 @@ function Rail({
   onWish,
   onInbox,
   onAliases,
+  onManwa,
   onPick,
 }: {
   open: boolean;
@@ -277,6 +293,7 @@ function Rail({
   onWish: () => void;
   onInbox: () => void;
   onAliases: () => void;
+  onManwa: () => void;
   onPick: (id: string) => void;
 }) {
   const [filter, setFilter] = useState("");
@@ -341,6 +358,13 @@ function Rail({
             className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"
           >
             <AtSign size={15} /> 邮箱别名
+          </button>
+          <button
+            type="button"
+            onClick={onManwa}
+            className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"
+          >
+            <Library size={15} /> 漫蛙全站
           </button>
         </div>
 
@@ -677,6 +701,124 @@ function Artwork({ src, alt, className }: { src: string | null; alt: string; cla
   return <img src={src} alt={alt} loading="lazy" decoding="async" className={className} onError={() => setFailed(true)} />;
 }
 
+// 漫蛙全站目录（15,188 部）：/api/mw/catalog 读 public/manwa.json 快照，
+// 不依赖上游实时搜索，所以中文站任何标签都能稳定翻页浏览。
+const MANWA_TAGS = ["恋爱", "冒险", "奇幻", "搞笑", "热血", "都市", "古风", "校园", "纯爱", "悬疑", "治愈", "国漫", "日漫"];
+
+function ManwaView({
+  tag,
+  page,
+  onPick,
+  onPage,
+}: {
+  tag: string;
+  page: number;
+  onPick: (id: string) => void;
+  onPage: (page: number, tag: string) => void;
+}) {
+  const [items, setItems] = useState<Entry[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const size = 40;
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (tag) params.set("tag", tag);
+    fetch("/api/mw/catalog?" + params.toString())
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { items?: Entry[]; total?: number } | null) => {
+        if (!alive || !payload) return;
+        setItems(payload.items ?? []);
+        setTotal(payload.total ?? 0);
+        rememberEntries(payload.items ?? []);
+      })
+      .catch(() => undefined)
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [tag, page]);
+
+  const pages = Math.max(1, Math.ceil(total / size));
+
+  return (
+    <div className="mx-auto max-w-3xl px-4 pb-16 pt-6">
+      <h1 className="text-[17px] font-semibold text-ink-100">漫蛙全站 · {total.toLocaleString("zh-CN")} 部</h1>
+      <p className="mt-1 text-[12px] text-ink-400">中文源，页图由墨页代理解密直出。按标签浏览或直接搜索标题。</p>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {["", ...MANWA_TAGS].map((name) => (
+          <button
+            key={name || "all"}
+            type="button"
+            onClick={() => onPage(1, name)}
+            className={`rounded-full border px-2.5 py-1 text-[12px] transition ${
+              name === tag
+                ? "border-ink-100 bg-ink-100 text-ink-950"
+                : "border-white/12 text-ink-300 hover:bg-white/10"
+            }`}
+          >
+            {name || "全部"}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="py-16 text-center text-sm text-ink-400">正在读取目录…</div>
+      ) : items.length === 0 ? (
+        <div className="py-16 text-center text-sm text-ink-400">这个标签下暂时没有作品。</div>
+      ) : (
+        <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5">
+          {items.map((entry) => (
+            <button
+              key={entry[0]}
+              type="button"
+              onClick={() => onPick(entry[0])}
+              className="group overflow-hidden rounded-xl border border-white/10 bg-ink-850 text-left transition hover:border-white/25"
+            >
+              <div className="aspect-[3/4] overflow-hidden bg-ink-750">
+                <Artwork
+                  src={coverUrl(entry[4])}
+                  alt={entry[1]}
+                  className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                />
+              </div>
+              <div className="px-2 py-1.5">
+                <div className="truncate text-[12px] text-ink-100">{entry[1]}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {pages > 1 && (
+        <div className="mt-6 flex items-center justify-center gap-3 text-[12px] text-ink-300">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => onPage(page - 1, tag)}
+            className="rounded-full border border-white/12 px-3 py-1 disabled:opacity-40"
+          >
+            上一页
+          </button>
+          <span>
+            {page} / {pages}
+          </span>
+          <button
+            type="button"
+            disabled={page >= pages}
+            onClick={() => onPage(page + 1, tag)}
+            className="rounded-full border border-white/12 px-3 py-1 disabled:opacity-40"
+          >
+            下一页
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SeriesView({
   id,
   series,
@@ -780,6 +922,7 @@ function SeriesView({
           ) : md ? (
             <div className="mt-3 text-[13px] leading-relaxed text-ink-300">
               在线试读：共 {md.total} 话（{mdLangLabel(md.chapters[0]!.lang)}），页图由墨页代理直出，可在页内直接翻页。
+              {md.tags ? `　标签：${md.tags.split(/[,，]/).slice(0, 6).join("、")}` : ""}
               {md.approx && md.title ? `（按近似标题「${md.title}」命中）` : ""}
             </div>
           ) : (
@@ -836,7 +979,7 @@ function SeriesView({
         <div className="mt-6 flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2 text-[12px] text-ink-400">
           <span>{md.author || "未知作者"}</span>
           <span>·</span>
-          <span>Weeb Central</span>
+          <span>{sourceLabel(md.source ?? "weebcentral")}</span>
           <span className="ml-auto">{md.total} 话 · 在线</span>
         </div>
       )}

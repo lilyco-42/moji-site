@@ -284,10 +284,41 @@ app.get("/trending", async (context) => {
 });
 
 // 前缀命中优先（人气排序），不足再从 title 中段补齐；可读作品的人气值刻意给高，搜索时排在最前。
+// 目录里的十万部是英文/日文标题，中文关键词（"欺妻复欺妻"）在 D1 / 分片里必然 0 命中，
+// 所以含中文的查询额外并一路漫蛙实时检索（结果按标题相似度重排，只留真名与近似名）。
+const MW_PREFIX = "mw-";
+const isMwId = (id: string): boolean => id.startsWith(MW_PREFIX);
+const hasCjk = (value: string): boolean => /[\u4e00-\u9fff]/.test(value);
+
+const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
+  const hits = await mwSearch(query);
+  if (!hits.length) return [];
+  return hits
+    .map((hit, order) => ({ hit, order, score: mwScore(query, hit.title) }))
+    .filter((item) => item.score < 9)
+    .sort((a, b) => a.score - b.score || b.hit.hits - a.hit.hits || a.order - b.order)
+    .slice(0, limit)
+    .map(({ hit }) =>
+      row({
+        id: MW_PREFIX + hit.id,
+        title: hit.title,
+        year: 0,
+        popularity: hit.hits,
+        cover: mwCoverProxy(hit.cover),
+        source: "manwa",
+      }),
+    );
+};
+
 app.get("/search", async (context) => {
-  const query = canonicalQuery(context.req.query("q") ?? "");
+  const raw = (context.req.query("q") ?? "").trim();
+  const query = canonicalQuery(raw);
   const limit = clamp(context.req.query("limit"), 24);
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
+  // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
+  // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。
+  const mwTerm = hasCjk(raw) ? raw : hasCjk(query) ? query : "";
+  const mwPromise = mwTerm ? mwEntries(mwTerm, Math.min(12, limit)).catch(() => []) : Promise.resolve([]);
   const api = rest(context.env);
   if (api) {
     // Postgres 侧把「前缀优先 + 中段补齐」压进一个 SQL 函数（search_series），一次往返拿全。
@@ -296,7 +327,11 @@ app.get("/search", async (context) => {
       { method: "POST", body: JSON.stringify({ q: query, lim: limit }) },
       api.headers,
     );
-    if (items) return context.json({ items: items.map(row), mode: "rpc", backend: "postgres" });
+    if (items) {
+      const mw = await mwPromise;
+      const merged = [...mw, ...items.map(row)];
+      return context.json({ items: merged.slice(0, limit), mode: "rpc", backend: "postgres" });
+    }
   }
   const safe = escape(query.toLowerCase());
   try {
@@ -327,17 +362,42 @@ app.get("/search", async (context) => {
       contains.results.map(row).forEach(push);
       mode = "prefix+contains";
     }
-    return context.json({ items: items.slice(0, limit), mode, backend: "d1" });
+    const mw = await mwPromise;
+    const merged = [...mw, ...items];
+    const seenIds = new Set<string>();
+    const unique = merged.filter((entry) => (seenIds.has(entry[0]) ? false : (seenIds.add(entry[0]), true)));
+    return context.json({ items: unique.slice(0, limit), mode: mw.length ? mode + "+manwa" : mode, backend: "d1" });
   } catch (error) {
     // D1 日读额度打满时改用 Pages 自带的 /search 分片 + 词索引，检索能力基本不降级。
     console.error("search fell back to static shards", String(error));
     const items = await assetSearch(context, query, limit);
-    return context.json({ items, mode: "static", backend: "static" });
+    const mw = await mwPromise;
+    return context.json({ items: [...mw, ...items].slice(0, limit), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }
 });
 
 app.get("/series/:id", async (context) => {
   const id = context.req.param("id");
+  // 漫蛙来源的条目不在 D1 里，详情直接问上游。
+  if (isMwId(id)) {
+    const comicId = id.slice(MW_PREFIX.length);
+    const detail = await mwDetail(comicId);
+    const chapters = await mwChapters(comicId);
+    if (!detail || !chapters.length) return context.json({ error: "not found" }, 404);
+    return context.json({
+      id,
+      title: detail.title,
+      year: null,
+      popularity: 0,
+      cover: mwCoverProxy(detail.cover),
+      source: "manwa",
+      chapters: chapters.length,
+      categories: detail.tags ? detail.tags.split(/[,，]/).filter(Boolean) : [],
+      author: detail.author,
+      summary: detail.intro,
+      backend: "manwa",
+    });
+  }
   try {
     const item = await context.env.DB.prepare(
       "SELECT id, title, year, popularity, cover, source, chapters, categories FROM series WHERE id = ?1",
@@ -876,6 +936,226 @@ const wcImages = async (chapterId: string): Promise<string[]> => {
   return out;
 };
 
+// ---------- 中文源：漫蛙（manwauu.cc） ----------
+// 目录里十万部是英文/日文标题（Kitsu / MangaDex），中文名（"欺妻复欺妻"）搜不到，
+// 商业长篇也只有 Weeb Central 的英译。漫蛙补上中文这一块：
+//   · GET  /api/search?type=mh&page=1&pageSize=20&keyword=   标题搜索
+//   · GET  /api/comic/<id>                                   详情
+//   · GET  /api/comic/<id>/chapters                          全量章节（正序，带 picCount）
+//   · GET  /api/comic/image/<chapterId>?page=1&page_size=100 页图（分页，上限 100）
+//   · GET  /api/comic/chapter/info/<chapterId>               上一话 / 下一话
+// 章节 token 用 mw_<comicId>_<chapterId>（纯数字），页图复用 /api/md/img/u_<base64url>。
+const MW_ORIGIN = "https://manwauu.cc";
+const MW_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+type MwHit = {
+  id: number;
+  title: string;
+  author: string;
+  cover: string;
+  tags: string;
+  status: number;
+  hits: number;
+};
+
+const mwJson = async <T>(path: string, attempt = 0): Promise<T | null> => {
+  try {
+    const res = await fetch(MW_ORIGIN + path, {
+      headers: {
+        "User-Agent": MW_UA,
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        Referer: MW_ORIGIN + "/",
+      },
+    });
+    if (!res.ok) {
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+        return mwJson(path, attempt + 1);
+      }
+      console.error("manwa", res.status, path);
+      return null;
+    }
+    const payload = (await res.json()) as { code?: number; data?: T };
+    if (payload?.code !== 200) return null;
+    return (payload.data ?? null) as T | null;
+  } catch (error) {
+    if (attempt < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      return mwJson(path, attempt + 1);
+    }
+    console.error("manwa failed", path, String(error));
+    return null;
+  }
+};
+
+// 上游搜索是全文匹配，弱相关结果很多（搜"欺妻复欺妻"会带出"犬大欺主"）。
+// 中文没有词边界，用「字符多重集」比较：真名《欺妻复妻欺》与查询《欺妻复欺妻》
+// 字完全相同只是顺序不同，字符重合度 1.0，能认出来。
+const cjkChars = (value: string): string[] => value.replace(/[^\u4e00-\u9fff]/g, "").split("");
+const charOverlap = (query: string, title: string): number => {
+  const a = cjkChars(query);
+  if (!a.length) return 0;
+  const pool = new Map<string, number>();
+  for (const char of cjkChars(title)) pool.set(char, (pool.get(char) ?? 0) + 1);
+  let hit = 0;
+  for (const char of a) {
+    const left = pool.get(char) ?? 0;
+    if (left > 0) {
+      hit += 1;
+      pool.set(char, left - 1);
+    }
+  }
+  return hit / a.length;
+};
+
+// 0 完全同名 / 1 前缀或同字异序 / 2 包含 / 3 字符重合 ≥ 0.75 / 9 丢掉
+const mwScore = (query: string, title: string): number => {
+  const q = query.trim().toLowerCase();
+  const t = title.trim().toLowerCase();
+  if (!q || !t) return 9;
+  if (q === t) return 0;
+  if (t.startsWith(q)) return 1;
+  if (t.includes(q)) return 2;
+  const overlap = charOverlap(query, title);
+  if (overlap >= 0.999) return 1;
+  if (overlap >= 0.75) return 3;
+  return 9;
+};
+
+const mwSearch = async (keyword: string): Promise<MwHit[]> => {
+  const term = keyword.trim();
+  if (term.length < 2) return [];
+  const cacheKey = new Request("https://moji.internal/mw-search/" + encodeURIComponent(term.toLowerCase()));
+  const cached = await caches.default.match(cacheKey);
+  if (cached) return (await cached.json()) as MwHit[];
+  const data = await mwJson<{ list?: Record<string, unknown>[] }>(
+    "/api/search?type=mh&page=1&pageSize=20&keyword=" + encodeURIComponent(term),
+  );
+  const out: MwHit[] = [];
+  for (const row of data?.list ?? []) {
+    const id = Number(row.id);
+    if (!id) continue;
+    out.push({
+      id,
+      title: String(row.title ?? "").trim(),
+      author: String(row.author ?? "").trim(),
+      cover: String(row.cover ?? ""),
+      tags: String(row.tags ?? ""),
+      status: Number(row.status ?? 0),
+      hits: Number(row.thits ?? 0),
+    });
+  }
+  await caches.default.put(
+    cacheKey,
+    new Response(JSON.stringify(out), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
+    }),
+  );
+  return out;
+};
+
+type MwDetail = { id: number; title: string; author: string; cover: string; tags: string; status: number; intro: string };
+
+const mwDetail = async (comicId: string): Promise<MwDetail | null> => {
+  if (!/^\d+$/.test(comicId)) return null;
+  const cacheKey = new Request("https://moji.internal/mw-detail/" + comicId);
+  const cached = await caches.default.match(cacheKey);
+  if (cached) return (await cached.json()) as MwDetail;
+  const data = await mwJson<Record<string, unknown>>("/api/comic/" + comicId);
+  if (!data) return null;
+  const out: MwDetail = {
+    id: Number(data.id),
+    title: String(data.title ?? ""),
+    author: String(data.author ?? ""),
+    cover: String(data.cover ?? ""),
+    tags: String(data.tags ?? ""),
+    status: Number(data.status ?? 0),
+    intro: String(data.intro ?? ""),
+  };
+  await caches.default.put(
+    cacheKey,
+    new Response(JSON.stringify(out), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" },
+    }),
+  );
+  return out;
+};
+
+const mwToken = (comicId: string, chapterId: string): string => "mw_" + comicId + "_" + chapterId;
+const parseMwToken = (token: string): { comicId: string; chapterId: string } | null => {
+  if (!token.startsWith("mw_")) return null;
+  const parts = token.split("_");
+  if (parts.length !== 3) return null;
+  const [, comicId, chapterId] = parts;
+  if (!comicId || !chapterId || !/^\d+$/.test(comicId) || !/^\d+$/.test(chapterId)) return null;
+  return { comicId, chapterId };
+};
+
+const mwChapters = async (comicId: string): Promise<MdChapter[]> => {
+  if (!/^\d+$/.test(comicId)) return [];
+  const cacheKey = new Request("https://moji.internal/mw-chapters/" + comicId);
+  const cached = await caches.default.match(cacheKey);
+  if (cached) return (await cached.json()) as MdChapter[];
+  const data = await mwJson<{ list?: Record<string, unknown>[] }>("/api/comic/" + comicId + "/chapters");
+  const out: MdChapter[] = [];
+  for (const row of data?.list ?? []) {
+    const id = Number(row.id);
+    if (!id) continue;
+    const label = String(row.title ?? "").trim();
+    const number = chapterNumberOf(label);
+    out.push({
+      id: mwToken(comicId, String(id)),
+      chapter: number === null ? null : String(number),
+      volume: null,
+      title: number === null ? label || null : null,
+      lang: "zh",
+      pages: Number(row.picCount ?? 0),
+    });
+  }
+  if (!out.length) return [];
+  await caches.default.put(
+    cacheKey,
+    new Response(JSON.stringify(out), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=21600" },
+    }),
+  );
+  return out;
+};
+
+// 一话最多 100 图/页；页数超过 100 的话继续翻页拉完。
+const mwImages = async (chapterId: string): Promise<string[]> => {
+  if (!/^\d+$/.test(chapterId)) return [];
+  const cacheKey = new Request("https://moji.internal/mw-images/" + chapterId);
+  const cached = await caches.default.match(cacheKey);
+  if (cached) return (await cached.json()) as string[];
+  const out: string[] = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const data = await mwJson<{ images?: { url?: string }[]; pagination?: { total_pages?: number } }>(
+      "/api/comic/image/" + chapterId + "?page=" + page + "&page_size=100",
+    );
+    if (!data?.images?.length) break;
+    for (const image of data.images) {
+      const url = String(image.url ?? "");
+      if (/^https?:\/\//.test(url)) out.push(url);
+    }
+    const pages = Number(data.pagination?.total_pages ?? 1);
+    if (page >= pages) break;
+  }
+  if (!out.length) return [];
+  await caches.default.put(
+    cacheKey,
+    new Response(JSON.stringify(out), {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=21600" },
+    }),
+  );
+  return out;
+};
+
+// 详情页 / 阅读页都直接给上游 URL 包一层代理，避免移动端对 IP 证书挑刺。
+const mwCoverProxy = (url: string): string => (url ? wcImageProxy(url) : "");
+
 // ---------- 在线试读：MangaDex（兜底） ----------
 // 目录里 45,105 部是 mangadex 来源（id 形如 mangadex-<uuid>），kitsu 来源按标题反查 MangaDex 也能命中一部分。
 // 章节走 /at-home/server 拿 CDN 直链，图片再由本 Worker 代理一层。
@@ -1010,6 +1290,32 @@ app.get("/md/find", async (context) => {
     if (queries.some((item) => item.toLowerCase() === value.toLowerCase())) continue;
     queries.push(value);
   }
+  // 中文标题先问漫蛙（英文源里根本没有中文名），命中就直接返回；
+  // 查不到再继续走 Weeb Central，两者互不阻塞。
+  if (hasCjk(title)) {
+    const hits = await mwSearch(title);
+    const ranked = hits
+      .map((hit, order) => ({ hit, order, score: mwScore(title, hit.title) }))
+      .filter((item) => item.score < 9)
+      .sort((a, b) => a.score - b.score || b.hit.hits - a.hit.hits || a.order - b.order);
+    for (const { hit, score } of ranked.slice(0, 3)) {
+      const chapters = await mwChapters(String(hit.id));
+      if (!chapters.length) continue;
+      const detail = await mwDetail(String(hit.id));
+      return context.json({
+        mangaId: String(hit.id),
+        title: detail?.title || hit.title,
+        cover: mwCoverProxy(detail?.cover || hit.cover),
+        author: detail?.author || hit.author,
+        tags: detail?.tags || hit.tags,
+        intro: detail?.intro ?? "",
+        source: "manwa",
+        approx: score > 0,
+        chapters,
+        total: chapters.length,
+      });
+    }
+  }
   const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   const tokens = (value: string) =>
     value
@@ -1123,6 +1429,144 @@ app.get("/md/find", async (context) => {
   return context.json({ mangaId, title: "", source: "mangadex", chapters, total: chapters.length });
 });
 
+// 中文源检索：先按字符重合度挑出真名，再取章节表。查不到就返回 404，
+// 让前端继续走 Weeb Central（英文名 / 罗马字）。
+app.get("/mw/find", async (context) => {
+  const title = (context.req.query("title") ?? "").trim();
+  if (title.length < 2) return context.json({ error: "bad query" }, 400);
+  const hits = await mwSearch(title);
+  if (!hits.length) return context.json({ error: "not found" }, 404);
+  const ranked = hits
+    .map((hit, order) => ({ hit, order, score: mwScore(title, hit.title) }))
+    .filter((row) => row.score < 9)
+    .sort((a, b) => a.score - b.score || b.hit.hits - a.hit.hits || a.order - b.order);
+  if (!ranked.length) return context.json({ error: "not found" }, 404);
+  for (const { hit, score } of ranked.slice(0, 3)) {
+    const chapters = await mwChapters(String(hit.id));
+    if (!chapters.length) continue;
+    const detail = await mwDetail(String(hit.id));
+    return context.json({
+      mangaId: String(hit.id),
+      title: detail?.title || hit.title,
+      cover: mwCoverProxy(detail?.cover || hit.cover),
+      author: detail?.author || hit.author,
+      tags: detail?.tags || hit.tags,
+      intro: detail?.intro ?? "",
+      status: detail?.status ?? hit.status,
+      source: "manwa",
+      approx: score > 0,
+      chapters,
+      total: chapters.length,
+    });
+  }
+  return context.json({ error: "not found" }, 404);
+});
+
+// 漫蛙全站目录快照（scripts/sync-manwa.mjs 生成，15,188 部）：
+// 上游实时搜索有相关度噪声，快照用来做「按标签/关键词本地过滤」与上游抖动时的兜底。
+app.get("/mw/catalog", async (context) => {
+  const query = (context.req.query("q") ?? "").trim().toLowerCase();
+  const tag = (context.req.query("tag") ?? "").trim();
+  const page = Math.max(1, Number.parseInt(context.req.query("page") ?? "1", 10) || 1);
+  const size = Math.min(60, Math.max(1, Number.parseInt(context.req.query("size") ?? "40", 10) || 40));
+  // 3 MB 的快照，边缘缓存一天，避免每次翻页都重新解析一遍。
+  type MwSnapshot = {
+    count: number;
+    items: { id: number; title: string; author: string; tags: string; status: string; cover: string }[];
+  };
+  const snapshotKey = new Request("https://moji.internal/mw-catalog-snapshot");
+  let snapshot: MwSnapshot | null = null;
+  const cachedSnapshot = await caches.default.match(snapshotKey);
+  if (cachedSnapshot) {
+    snapshot = (await cachedSnapshot.json()) as MwSnapshot;
+  } else {
+    snapshot = await assetJson<MwSnapshot>(context, "/manwa.json");
+    if (snapshot) {
+      await caches.default.put(
+        snapshotKey,
+        new Response(JSON.stringify(snapshot), {
+          headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" },
+        }),
+      );
+    }
+  }
+  if (!snapshot) return context.json({ error: "catalog missing" }, 503);
+  let rows = snapshot.items;
+  if (tag) rows = rows.filter((item) => item.tags.includes(tag));
+  if (query) {
+    rows = rows
+      .map((item) => ({
+        item,
+        score: item.title.toLowerCase().includes(query) ? 0 : item.author.toLowerCase().includes(query) ? 2 : 9,
+      }))
+      .filter((row) => row.score < 9)
+      .sort((a, b) => a.score - b.score)
+      .map((row) => row.item);
+  }
+  const start = (page - 1) * size;
+  return context.json({
+    total: rows.length,
+    page,
+    size,
+    count: snapshot.count,
+    items: rows.slice(start, start + size).map((item) =>
+      row({
+        id: "mw-" + item.id,
+        title: item.title,
+        year: 0,
+        popularity: 0,
+        cover: mwCoverProxy(item.cover),
+        source: "manwa",
+      }),
+    ),
+  });
+});
+
+app.get("/mw/series/:comicId", async (context) => {
+  const comicId = context.req.param("comicId");
+  if (!/^\d+$/.test(comicId)) return context.json({ error: "bad id" }, 400);
+  const chapters = await mwChapters(comicId);
+  if (!chapters.length) return context.json({ error: "not found" }, 404);
+  const detail = await mwDetail(comicId);
+  return context.json({
+    mangaId: comicId,
+    title: detail?.title ?? "",
+    cover: mwCoverProxy(detail?.cover ?? ""),
+    author: detail?.author ?? "",
+    tags: detail?.tags ?? "",
+    intro: detail?.intro ?? "",
+    status: detail?.status ?? 0,
+    source: "manwa",
+    chapters,
+    total: chapters.length,
+  });
+});
+
+app.get("/mw/chapter/:chapterId", async (context) => {
+  const token = context.req.param("chapterId");
+  const mw = parseMwToken(token);
+  if (!mw) return context.json({ error: "bad token" }, 400);
+  const files = await mwImages(mw.chapterId);
+  if (!files.length) return context.json({ error: "no pages" }, 404);
+  const siblings = await mwChapters(mw.comicId);
+  const index = siblings.findIndex((row) => row.id === token);
+  const current = index >= 0 ? siblings[index]! : null;
+  return context.json({
+    mangaId: mw.comicId,
+    mangaTitle: "",
+    chapter: current?.chapter ?? null,
+    volume: null,
+    title: current?.title ?? null,
+    lang: "zh",
+    pages: files.map((url) => wcImageProxy(url)),
+    prev: index > 0 ? siblings[index - 1]!.id : null,
+    next: index >= 0 && index < siblings.length - 1 ? siblings[index + 1]!.id : null,
+    total: siblings.length,
+    index,
+    source: "manwa",
+  });
+});
+
 app.get("/md/series/:mangaId", async (context) => {
   const mangaId = context.req.param("mangaId");
   if (ULID.test(mangaId)) {
@@ -1136,6 +1580,30 @@ app.get("/md/series/:mangaId", async (context) => {
 
 app.get("/md/chapter/:chapterId", async (context) => {
   const chapterId = context.req.param("chapterId");
+
+  // 漫蛙：token = mw_<comicId>_<chapterId>，和 Weeb Central 共用同一个阅读器。
+  const mwTokenParts = parseMwToken(chapterId);
+  if (mwTokenParts) {
+    const files = await mwImages(mwTokenParts.chapterId);
+    if (!files.length) return context.json({ error: "no pages" }, 404);
+    const siblings = await mwChapters(mwTokenParts.comicId);
+    const index = siblings.findIndex((row) => row.id === chapterId);
+    const current = index >= 0 ? siblings[index]! : null;
+    return context.json({
+      mangaId: mwTokenParts.comicId,
+      mangaTitle: "",
+      chapter: current?.chapter ?? null,
+      volume: null,
+      title: current?.title ?? null,
+      lang: "zh",
+      pages: files.map((url) => wcImageProxy(url)),
+      prev: index > 0 ? siblings[index - 1]!.id : null,
+      next: index >= 0 && index < siblings.length - 1 ? siblings[index + 1]!.id : null,
+      total: siblings.length,
+      index,
+      source: "manwa",
+    });
+  }
 
   // Weeb Central：token = wc_<seriesId>_<chapterId>
   const wc = parseWcToken(chapterId);
@@ -1190,22 +1658,79 @@ app.get("/md/chapter/:chapterId", async (context) => {
   });
 });
 
+// 漫蛙的图不是明文：前 16 字节是 AES-CBC 的 IV，其余是密文，密钥写在前端 base.js 里。
+// 解密后是 WEBP（800×933 这类竖版），Worker 里用 WebCrypto 还原，前端拿到的仍是图片字节。
+const MW_AES_KEY = "0B6666A0-BB59-1381-B746-a0E4C9AC";
+
+const looksLikeImage = (bytes: Uint8Array): boolean => {
+  if (bytes.length < 4) return false;
+  const [a, b, c, d] = bytes;
+  return (
+    (a === 0xff && b === 0xd8) || // JPEG
+    (a === 0x89 && b === 0x50) || // PNG
+    (a === 0x47 && b === 0x49) || // GIF
+    (a === 0x52 && b === 0x49) || // WEBP (RIFF)
+    (a === 0x42 && b === 0x4d) // BMP
+  );
+};
+
+const mwDecrypt = async (buffer: ArrayBuffer): Promise<{ body: ArrayBuffer; type: string } | null> => {
+  const bytes = new Uint8Array(buffer);
+  if (looksLikeImage(bytes)) {
+    const type = bytes[0] === 0xff ? "image/jpeg" : bytes[0] === 0x89 ? "image/png" : "image/webp";
+    return { body: buffer, type };
+  }
+  if (bytes.length < 32) return null;
+  try {
+    const iv = bytes.slice(0, 16);
+    const ciphertext = bytes.slice(16);
+    const keyBytes = new TextEncoder().encode(MW_AES_KEY).slice(0, 32);
+    const cryptoKey = await crypto.subtle.importKey("raw", keyBytes, { name: "AES-CBC" }, false, ["decrypt"]);
+    const plain = await crypto.subtle.decrypt({ name: "AES-CBC", iv }, cryptoKey, ciphertext);
+    const head = new Uint8Array(plain).slice(0, 4);
+    // RIFF....WEBP
+    const isWebp = head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46;
+    const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+    const isPng = head[0] === 0x89 && head[1] === 0x50;
+    return { body: plain, type: isWebp ? "image/webp" : isJpeg ? "image/jpeg" : isPng ? "image/png" : "image/jpeg" };
+  } catch (error) {
+    console.error("manwa decrypt failed", String(error));
+    return null;
+  }
+};
+
 // 页图代理：/api/md/img/u_<base64url>（Weeb Central）或 /api/md/img/<mdChapterId>/<file>（MangaDex）。
 app.get("/md/img/:chapterId/:file?", async (context) => {
   const chapterId = context.req.param("chapterId");
   const file = context.req.param("file");
   const upstreamUrl = decodeImageToken(chapterId);
   if (upstreamUrl) {
-    const cacheKey = new Request("https://moji.internal/wc-img/" + chapterId);
+    // v2：漫蛙图在 v1 时代被当成密文缓存过，换 key 避免旧脏数据继续发。
+    const cacheKey = new Request("https://moji.internal/wc-img/v2/" + chapterId);
     const cached = await caches.default.match(cacheKey);
     if (cached) return cached;
+    // 漫蛙的图走自己的 CDN（IP + 端口），Referer 给漫蛙；其余仍按 Weeb Central 发。
+    const isManwa = /manwauu|mhttu|mwzu|52\.128\.238\.250|38\.246\.114\.12/.test(upstreamUrl);
     const res = await fetch(upstreamUrl, {
-      headers: { "User-Agent": WC_UA, Referer: WC_ORIGIN + "/" },
+      headers: {
+        "User-Agent": WC_UA,
+        Referer: isManwa ? MW_ORIGIN + "/" : WC_ORIGIN + "/",
+      },
     });
     if (!res.ok) return context.json({ error: "upstream " + res.status }, 502);
-    const out = new Response(res.body, {
+    // 漫蛙的字节是 AES-CBC 密文，必须解密后才能当图片发；其余源原样透传。
+    let body: BodyInit | null = res.body;
+    let type = res.headers.get("content-type") ?? "image/png";
+    if (isManwa) {
+      const plain = await mwDecrypt(await res.arrayBuffer());
+      if (!plain) return context.json({ error: "decrypt failed" }, 502);
+      body = plain.body;
+      type = plain.type;
+    }
+    const out = new Response(body, {
       headers: {
-        "content-type": res.headers.get("content-type") ?? "image/png",
+        "content-type": type,
+        "content-length": body instanceof ArrayBuffer ? String(body.byteLength) : (res.headers.get("content-length") ?? ""),
         "cache-control": "public, max-age=31536000, immutable",
         "access-control-allow-origin": "*",
       },

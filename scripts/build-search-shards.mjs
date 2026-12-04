@@ -31,6 +31,27 @@ try {
 } catch (error) {
   console.warn("readable.json missing, shards cover metadata only:", String(error));
 }
+// 漫蛙（中文源）全站 15,188 部：catalog.json 里全是英文/日文标题，中文关键词在
+// 拉丁词索引里必然 0 命中，所以单独注入，并用「汉字二元组」建索引（中文没有词边界）。
+let manwaInjected = 0;
+const cjkTitles = [];
+try {
+  const manwa = JSON.parse(readFileSync(join(root, "public/manwa.json"), "utf8"));
+  const have = new Set(source.items.map((item) => item[0]));
+  for (const item of manwa.items ?? []) {
+    const id = "mw-" + item.id;
+    if (have.has(id)) continue;
+    // 封面必须是本站代理地址：上游图是 AES 密文，直接给客户端只会显示裂图。
+    const cover = item.cover ? "/api/md/img/u_" + Buffer.from(item.cover).toString("base64url") : "";
+    source.items.push([id, item.title, 0, 0, cover, "manwa"]);
+    cjkTitles.push([id, item.title]);
+    have.add(id);
+    manwaInjected += 1;
+  }
+} catch (error) {
+  console.warn("manwa.json missing, CJK index skipped:", String(error));
+}
+
 const wordDir = join(out, "words");
 mkdirSync(wordDir, { recursive: true });
 for (const file of readdirSync(out)) {
@@ -103,6 +124,25 @@ for (const letter of [...wordFiles.keys()].sort()) {
   wordStats[letter] = Object.keys(wordFiles.get(letter)).length;
 }
 
+// ---- 汉字二元组索引 ----
+// cjk.json: 二元组 -> [[桶, 桶内下标], ...]。搜「欺妻复欺妻」时取前两个二元组求交，
+// 命中《欺妻复妻欺》这种同字异序的标题（二元组重合度高），再交给前端按相似度排序。
+const cjkIndex = new Map();
+for (const [id, title] of cjkTitles) {
+  const chars = String(title).replace(/[^\u4e00-\u9fff]/g, "");
+  if (chars.length < 2) continue;
+  const seen = new Set();
+  for (let i = 0; i + 1 < chars.length; i += 1) {
+    const gram = chars.slice(i, i + 2);
+    if (seen.has(gram)) continue;
+    seen.add(gram);
+    if (!cjkIndex.has(gram)) cjkIndex.set(gram, []);
+    cjkIndex.get(gram).push(where.get(id));
+  }
+}
+const cjkRaw = JSON.stringify(Object.fromEntries(cjkIndex));
+writeFileSync(join(out, "cjk.json"), cjkRaw);
+
 // 热门榜兜底：/api/trending 在 D1 挂掉时读它（可读作品是占位热度，排除掉）
 const hot = source.items.filter((item) => item[5] !== "readable").slice(0, 200);
 writeFileSync(join(out, "hot.json"), JSON.stringify({ generated_at: source.generated_at, items: hot }));
@@ -113,8 +153,10 @@ writeFileSync(
     generated_at: source.generated_at,
     count: source.items.length,
     injected_readable: injected,
+    injected_manwa: manwaInjected,
     buckets,
     words: { letters: Object.keys(wordStats).length, terms: terms.size, per_term: WORDS_PER_TERM, bytes: wordBytes },
+    cjk: { grams: cjkIndex.size, bytes: Buffer.byteLength(cjkRaw) },
   }),
 );
 console.log(
