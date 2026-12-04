@@ -672,7 +672,7 @@ const parseWcToken = (token: string): { seriesId: string; chapterId: string } | 
 // 目录里的标题常带副标题（"Food Wars: Shokugeki no Soma"、"Re:Zero - Starting Life..."），
 // 上游只认主标题；把冒号/破折号/括号之后的部分也单独搜一遍。
 const wcQueries = (query: string): string[] => {
-  const base = query.trim();
+  const base = query.trim().replace(/\s+/g, " ");
   const out: string[] = [];
   const push = (value: string) => {
     const term = value.trim().replace(/\s+/g, " ");
@@ -680,16 +680,38 @@ const wcQueries = (query: string): string[] => {
     if (out.some((item) => item.toLowerCase() === term.toLowerCase())) return;
     out.push(term);
   };
+  // 上游的搜索索引认的是它自己的标题写法，而目录标题来自 Kitsu/MangaDex，
+  // 两者在标点与副标题上差得很远，所以按「越接近原写法越先试」排一串变体：
+  //   "Tokyo Ghoul:re"            → "Tokyo Ghoul re"（上游写作 Toukyou Kushure）
+  //   "Food Wars: Shokugeki no Soma" → "Food Wars" / "Shokugeki no Soma"
+  //   "Komi Can't Communicate"    → "Komi"
   push(base);
+  const colonSpace = base.replace(/[:：]/g, " ");
+  push(colonSpace);
   const head = base.split(/[:：]|\s[-–—]\s|\(/)[0] ?? "";
   if (head && head !== base) push(head);
   const noParen = base.replace(/\([^)]*\)/g, "").trim();
   if (noParen && noParen !== base) push(noParen);
-  // 目录里还有 "Fairy Tail Plus"、"Naruto Ninden Series" 这类加了后缀的写法，
-  // 上游只有主标题；逐词砍尾，最多砍到剩两个词。
-  const words = (head || base).replace(/[!?！？]+$/, "").split(" ");
+  const words = (head || base)
+    .replace(/[!?！？,，]+$/, "")
+    .split(" ")
+    .map((word) => word.replace(/^["'“”]+|["'“”]+$/g, ""))
+    .filter(Boolean);
+  // 首词（"Komi Can't Communicate" → "Komi"）
+  if (words[0] && words[0].length >= 3) push(words[0]!);
+  // 最长的词（"Uzumaki Spiral into Horror" → "Uzumaki"）
+  const longest = words
+    .map((word) => word.replace(/[^\p{L}\p{N}'-]/gu, ""))
+    .filter((word) => word.length >= 5 && !/^(about|after|before|seven|series|story|world|communicate)$/i.test(word))
+    .sort((a, b) => b.length - a.length)[0];
+  if (longest) {
+    push(longest.replace(/-/g, " "));
+    push(longest.split("-")[0] ?? "");
+    push(longest);
+  }
+  // 逐词砍尾："Fairy Tail Plus" → "Fairy Tail"、"Naruto Ninden Series" → "Naruto Ninden" → "Naruto"。
   for (let size = words.length - 1; size >= 2; size -= 1) push(words.slice(0, size).join(" "));
-  return out.slice(0, 4);
+  return out.slice(0, 8);
 };
 
 const wcSearch = async (query: string): Promise<WcHit[]> => {
@@ -969,37 +991,104 @@ app.get("/md/find", async (context) => {
     if (queries.some((item) => item.toLowerCase() === value.toLowerCase())) continue;
     queries.push(value);
   }
-  for (const query of queries) {
-    for (const term of wcQueries(query)) {
-      const hits = await wcSearch(term);
-      if (!hits.length) continue;
-      // 标题完全相等优先，其次按「副标题更短」排，最多试 3 个候选；
-      // 上游同一部作品常有一堆衍生作（Naruto Ninden、Fairy Tail Plus…），
-      // 谁真的有章节表谁才算命中。
-      const needle = term.toLowerCase();
-      const ranked = hits
-        .map((hit, order) => ({
-          hit,
-          order,
-          score: hit.title.toLowerCase() === needle ? 0 : hit.title.toLowerCase().startsWith(needle) ? 1 : 2,
-        }))
-        .sort((a, b) => a.score - b.score || a.order - b.order)
-        .slice(0, 3);
-      for (const { hit } of ranked) {
-        const chapters = await wcChapters(hit.seriesId);
-        if (!chapters.length) continue;
-        const meta = await wcSeriesMeta(hit.seriesId);
-        return context.json({
-          mangaId: hit.seriesId,
-          title: hit.title,
-          cover: meta?.cover ?? "",
-          author: meta?.author ?? "",
-          source: "weebcentral",
-          chapters,
-          total: chapters.length,
-        });
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  const tokens = (value: string) =>
+    value
+      .toLowerCase()
+      .split(/[^a-z0-9\u4e00-\u9fff]+/)
+      .filter((word) => word.length >= 2);
+  // 首词必须是真的第一个词（"To LOVE-Ru Darkness" 的首词是 to，不是 love），
+  // 否则 "Love is an Illusion!" 会指到它。
+  const firstToken = (value: string) => tokens(value)[0] ?? "";
+  const baseTitle = canonicalQuery(title) || title;
+  const wanted = normalize(baseTitle);
+  const wantedHead = firstToken(baseTitle);
+  // 罗马字拼法常有出入（Bungou / Bungo），首词差一个字母以内算同一个词。
+  const editWithin = (a: string, b: string, limit: number): boolean => {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > limit) return false;
+    let i = 0;
+    let j = 0;
+    let diff = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) {
+        i += 1;
+        j += 1;
+        continue;
+      }
+      diff += 1;
+      if (diff > limit) return false;
+      if (a.length > b.length) i += 1;
+      else if (a.length < b.length) j += 1;
+      else {
+        i += 1;
+        j += 1;
       }
     }
+    return diff + (a.length - i) + (b.length - j) <= limit;
+  };
+  // 0 完全同名 / 1 互为前缀（"Fairy Tail Plus" → "Fairy Tail"、"Magi: The Labyrinth of Magic" → "Magi"）/
+  // 2 首词相同或只差一个字母（"Bungou Stray Dogs" → "Bungo Stray Dogs"）/
+  // 3 只沾边 —— 一律丢弃：把「Love is an Illusion!」指到 Nisekoi、
+  // 把「Something About Us」指到「No, you na.」，比显示「暂无」更糟。
+  const titleScore = (hit: string): number => {
+    const name = normalize(hit);
+    if (!name) return 3;
+    if (name === wanted) return 0;
+    if (name.startsWith(wanted) || wanted.startsWith(name)) return 1;
+    const head = firstToken(hit);
+    if (!wantedHead || !head) return 3;
+    if (!editWithin(head, wantedHead, 1)) return 3;
+    // 首词对上之后，剩下的词还得有一边完整包含另一边，
+    // 免得 "Wolf Children: Ame & Yuki" 被塞成 "Wolf Children: Rain and Snow"。
+    const restA = tokens(hit).slice(1);
+    const restB = tokens(baseTitle).slice(1);
+    const [short, long] = restA.length <= restB.length ? [restA, restB] : [restB, restA];
+    if (!short.length) return 2;
+    return short.every((word) => long.includes(word)) ? 2 : 3;
+  };
+  // 变体是按「越接近原写法越先试」排的，但上游标题本身可能带不同标点/副标题，
+  // 所以不取第一个能查到章节的，而是按标题相似度打分，取分最高的那个；
+  // 拿到完全匹配（归一化后相等）就提前收工，避免一路打穿 8 个变体。
+  let best: { hit: WcHit; chapters: MdChapter[]; score: number; variant: number } | null = null;
+  let budget = 9;
+  search: for (const query of queries) {
+    const variants = wcQueries(query);
+    for (let vi = 0; vi < variants.length; vi += 1) {
+      if (budget <= 0) break search;
+      const term = variants[vi]!;
+      const hits = await wcSearch(term);
+      if (!hits.length) continue;
+      const ranked = hits
+        .map((hit, order) => ({ hit, order, score: titleScore(hit.title) }))
+        .filter((row) => row.score < 3)
+        .sort((a, b) => a.score - b.score || a.order - b.order)
+        .slice(0, 2);
+      for (const { hit, score } of ranked) {
+        if (best && score >= best.score) continue;
+        if (budget <= 0) break search;
+        budget -= 1;
+        const chapters = await wcChapters(hit.seriesId);
+        if (!chapters.length) continue;
+        best = { hit, chapters, score, variant: vi };
+        if (score === 0) break search;
+      }
+    }
+  }
+  if (best) {
+    const meta = await wcSeriesMeta(best.hit.seriesId);
+    return context.json({
+      mangaId: best.hit.seriesId,
+      title: best.hit.title,
+      cover: meta?.cover ?? "",
+      author: meta?.author ?? "",
+      source: "weebcentral",
+      // 不是完全同名（"Fairy Tail Plus" → "Fairy Tail"、"Something About Us" →
+      // "Something's Wrong With Us"）时标成近似，前端会写明命中的是哪一部。
+      approx: best.score > 0,
+      chapters: best.chapters,
+      total: best.chapters.length,
+    });
   }
   // 兜底：MangaDex
   const mangaId = await resolveManga(id, title);

@@ -257,6 +257,7 @@ export type MdSeries = {
   cover?: string;
   author?: string;
   source?: string;
+  approx?: boolean;
   chapters: MdChapter[];
   total: number;
 };

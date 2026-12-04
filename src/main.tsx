@@ -780,6 +780,7 @@ function SeriesView({
           ) : md ? (
             <div className="mt-3 text-[13px] leading-relaxed text-ink-300">
               在线试读：共 {md.total} 话（{mdLangLabel(md.chapters[0]!.lang)}），页图由墨页代理直出，可在页内直接翻页。
+              {md.approx && md.title ? `（按近似标题「${md.title}」命中）` : ""}
             </div>
           ) : (
             <div className="mt-3 text-[13px] leading-relaxed text-ink-400">
