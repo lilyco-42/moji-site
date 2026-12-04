@@ -51,6 +51,14 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  // 预取下一卷首图：读者读到底部按方向键时，新卷第一页已经在缓存里。
+  const nextFirst = series.chapters[index + 1]?.pages[0];
+  useEffect(() => {
+    if (!nextFirst) return;
+    const image = new Image();
+    image.src = nextFirst;
+  }, [nextFirst]);
+
   const previous = series.chapters[index - 1];
   const next = series.chapters[index + 1];
 
@@ -112,14 +120,20 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
       <div className="mx-auto max-w-3xl px-3 py-6 sm:px-6">
         <div className="space-y-3">
           {chapter.pages.map((page, position) => (
-            <img
+            <div
               key={page}
-              src={page}
-              alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
-              loading={position < 3 ? "eager" : "lazy"}
-              decoding="async"
-              className="mx-auto block w-full rounded-xl bg-ink-850"
-            />
+              // 一集动辄三百多页，content-visibility 让浏览器跳过视口外页面的排版与绘制，
+              // 长章节首屏只排前几页；contain-intrinsic-size 按页图常见的 1200:2200 比例先占位（宽屏封顶 1362px、窄屏随宽度缩放），滚动条不会跳。
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto min(1362px, 183vw)" }}
+            >
+              <img
+                src={page}
+                alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
+                loading={position < 3 ? "eager" : "lazy"}
+                decoding="async"
+                className="mx-auto block w-full rounded-xl bg-ink-850"
+              />
+            </div>
           ))}
         </div>
 

@@ -27,6 +27,7 @@
 ## 数据
 
 - 目录索引：Cloudflare D1 `moji-catalog`，108,533 部作品（Kitsu 63,428 + MangaDex 45,105）。
+**阅读器**：每页包一层 `div` 设 `content-visibility: auto` + `contain-intrinsic-size: auto min(1362px, 183vw)`，325 页的长章节首屏只排前几页（FCP 1,028→508 ms、LCP 1,780→592 ms，详见 manga-api 的 docs/benchmark.md 第 8 节）；翻卷前预取下一卷首图。
 - 可读页图：`public/readable.json` 记录 22 部作品共 21,331 页（5,026 页随 Pages 发布、16,305 页走 R2 CDN），全部为 CC 授权、公有领域或原创。
 - 元数据许可：Kitsu / MangaDex 公开 API；页图仅收录 CC BY 4.0、CC BY-NC 2.5 / NC-SA 3.0 / NC-ND 3.0 授权作品、公有领域作品（Little Nemo、Dream of the Rarebit Fiend、Thimble Theatre、Mickey Mouse 1930、Bringing Up Father、Bécassine、Buster Brown、Buck Rogers、MSU 漫画艺术收藏）及原创内容，阅读器页脚逐部展示署名与许可原文链接。非商业（NC）授权的页图只作免费演示，站点不带广告与付费墙。
 
