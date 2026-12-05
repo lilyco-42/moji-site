@@ -7,7 +7,14 @@ const project = "moji";
 const secret = "MOJI_SOCIAL_DATABASE_URL";
 const executable = "./node_modules/.bin/wrangler";
 const rotate = process.argv.slice(2).join(" ") === "--rotate-app-role";
-const raw = (await readFile(0, "utf8")).trim();
+let input = "";
+process.stdin.setEncoding("utf8");
+for await (const part of process.stdin) {
+  input += part;
+  if (input.length > 4096) break;
+}
+const raw = input.trim();
+input = "";
 let url;
 try {
   url = new URL(raw);
