@@ -72,7 +72,14 @@ try {
   assert.equal((await call("POST",two+"/comments",1,{body:"跨作品引用",replyTo:parent}))[0],404);
   const [rs,reply]=await call("POST",one+"/comments",1,{body:"Bob 回复 Alice",replyTo:parent});
   assert.equal(rs,201,JSON.stringify(reply));
+  const [selfStatus,selfRoot]=await call("POST",one+"/comments",0,{body:"回复自己的原评论",replyTo:parent});
+  const [ownNestedStatus,ownNested]=await call("POST",one+"/comments",0,{body:"回复自己的回复",replyTo:selfRoot.id});
+  const [otherNestedStatus,otherNested]=await call("POST",one+"/comments",0,{body:"回复别人的回复",replyTo:reply.id});
+  assert.deepEqual([selfStatus,ownNestedStatus,otherNestedStatus],[201,201,201]);
   let [,feed]=await call("GET",one);
+  assert.deepEqual(feed.comments.find(c=>c.id===selfRoot.id).replyTo,{id:parent,username:"alice"});
+  assert.deepEqual(feed.comments.find(c=>c.id===ownNested.id).replyTo,{id:selfRoot.id,username:"alice"});
+  assert.deepEqual(feed.comments.find(c=>c.id===otherNested.id).replyTo,{id:reply.id,username:"bob"});
   assert.equal(feed.comments.find(c=>c.id===parent).replyTo,null);
   assert.deepEqual(feed.comments.find(c=>c.id===reply.id).replyTo,{id:parent,username:"alice"});
   assert.equal((await call("DELETE",one+"/comments/"+parent,1))[0],404);

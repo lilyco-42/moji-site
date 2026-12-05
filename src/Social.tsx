@@ -258,10 +258,12 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-400">
                     <strong className="max-w-full break-words font-medium text-ink-100">{item.username}</strong>
                     <time dateTime={date.toISOString()}>{date.toLocaleDateString("zh-CN")}</time>
-                    {user && !item.mine && <button type="button" className="ml-auto min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" aria-label={`回复 @${item.username}`}
-                      disabled={busy} onClick={() => { setReplyTarget({ id: item.id, username: item.username }); editor.current?.focus(); }}>回复</button>}
-                    {item.mine && <button type="button" className="ml-auto min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100 disabled:opacity-50"
-                      disabled={busy} onClick={() => { if (confirm("删除这条评论？")) void write("/comments/" + encodeURIComponent(item.id), "DELETE"); }}>删除</button>}
+                    {user && <span className="ml-auto flex shrink-0 items-center gap-0.5">
+                      <button type="button" className="min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" aria-label={`回复 @${item.username}`}
+                        disabled={busy} onClick={() => { setReplyTarget({ id: item.id, username: item.username }); editor.current?.focus(); }}>回复</button>
+                      {item.mine && <button type="button" className="min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100"
+                        disabled={busy} onClick={() => { if (confirm("删除这条评论？")) void write("/comments/" + encodeURIComponent(item.id), "DELETE"); }}>删除</button>}
+                    </span>}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-100">{item.body}</p>
                 </li>
