@@ -38,7 +38,8 @@ if (new RegExp("\\b"+secret+"\\b").test(listed.stdout) && !rotate) {
   console.error("墨页已有社区数据库密钥，不自动覆盖。没有改动数据库。");
   process.exit(1);
 }
-const connect = u => postgres(u.toString(),{max:1,prepare:false,connect_timeout:5,ssl:"verify-full",onnotice:()=>{}});
+const ca = await readFile(new URL("../supabase/certs/prod-ca-2021.crt", import.meta.url), "utf8");
+const connect = u => postgres(u.toString(),{max:1,prepare:false,connect_timeout:5,ssl:{ca,rejectUnauthorized:true},onnotice:()=>{}});
 const role = "moji_social_app";
 const admin = connect(url);
 let app;
@@ -72,7 +73,7 @@ try {
   console.log("专用角色已验证、Pages 密钥已保存。未发布或重启正式站。");
 } catch (e) {
   if(e?.message==="role-exists") console.error("项目已有专用角色，不自动重置或覆盖。确认允许重置这一角色时，才用 --rotate-app-role 重试。");
-  else console.error(phase.value+"失败。未发布正式站。排查时不要复制连接串。");
+  else { const code=String(e?.code ?? e?.cause?.code ?? ""); console.error(phase.value+"失败"+(/^[A-Z0-9_]{3,55}$/.test(code)?"（"+code+"）":"")+"。未发布正式站。"); }
   process.exitCode=1;
 } finally {
   if(app) await app.end({timeout:1}).catch(()=>{});

@@ -40,6 +40,7 @@ type Bindings = {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   MOJI_SOCIAL_DATABASE_URL?: string;
+  MOJI_SOCIAL_HYPERDRIVE?: Hyperdrive;
   MOJI_SOCIAL_DB_LOCAL_DEV?: string;
   MOJI_CATALOG_DB?: D1Database;
 };
@@ -2442,10 +2443,11 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
 });
 
 const communityDb: MiddlewareHandler<{ Bindings: Bindings }> = async (c,next) => {
-  const url = c.env.MOJI_SOCIAL_DATABASE_URL;
+  const upstream = c.env.MOJI_SOCIAL_HYPERDRIVE?.connectionString;
+  const url = upstream || c.env.MOJI_SOCIAL_DATABASE_URL;
   if (!url) { await next(); return; }
   let pg: ReturnType<typeof openSocialPostgres>;
-  try { pg = openSocialPostgres(url, c.env.MOJI_SOCIAL_DB_LOCAL_DEV === "1"); }
+  try { pg = openSocialPostgres(url, c.env.MOJI_SOCIAL_DB_LOCAL_DEV === "1", !!upstream); }
   catch { return c.json({error:"社区数据库暂不可用"},503); }
   c.env = { ...c.env, MOJI_CATALOG_DB: c.env.DB, DB: pg.db };
   try { await next(); }
@@ -2457,7 +2459,7 @@ app.get("/social/health", async c => {
   c.header("Cache-Control","no-store");
   try {
     await c.env.DB.prepare("SELECT 1").first();
-    return c.json({ok:true,backend:c.env.MOJI_SOCIAL_DATABASE_URL?"postgres":"d1"});
+    return c.json({ok:true,backend:(c.env.MOJI_SOCIAL_HYPERDRIVE || c.env.MOJI_SOCIAL_DATABASE_URL)?"postgres":"d1"});
   } catch { return c.json({ok:false,error:"社区数据库暂不可用"},503); }
 });
 app.route("/account", createAuthRoutes());

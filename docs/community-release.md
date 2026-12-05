@@ -27,3 +27,5 @@ npx --no-install wrangler pages dev dist
 已用本机真实 PostgreSQL 16 + Wrangler Pages/workerd 实测：注册、会话、重复点赞去重、收藏、评论与日/周/年排行、退出均通过。测试的目录 D1 未灌数据；作品通过自动生成的静态索引找到。托管 Supabase 的连通性须在目标项目配置后单独验收。
 
 如果本机 Wrangler 已登录、目标 Supabase 项目尚未创建专用角色，可在 CachyOS 运行 `bash scripts/connect-community-supabase.sh`，在终端隐藏输入连接串。脚本应用私有 schema、生成单独密码、验证专用角色并把连接串直接写入部署密钥；不发布正式站，不把密码发到聊天。已有角色或密钥默认不覆盖。
+
+托管版优先使用 `MOJI_SOCIAL_HYPERDRIVE`，由 Cloudflare 用 Supabase CA 执行 `verify-full`，并关闭 SQL 缓存，避免账号、权限和评论读取过时。专用角色仅能访问墨页社区 schema。新环境应把 `wrangler.toml` 的绑定改为自己的配置 ID。

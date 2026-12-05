@@ -18,13 +18,13 @@ class Statement {
   all<T>() { return this.query<T>(); }
   run() { return this.query(); }
 }
-export function openSocialPostgres(connection:string, localDev=false) {
+export function openSocialPostgres(connection:string, localDev=false, routed=false) {
   const url=new URL(connection);
   if (!["postgres:","postgresql:"].includes(url.protocol) || !url.hostname) throw new Error("Invalid database URL");
   const loopback=/^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
   if (loopback && !localDev) throw new Error("Local DB is only for development");
   url.searchParams.delete("sslmode");
-  const sql=postgres(url.toString(),{max:1,prepare:false,connect_timeout:3,ssl:loopback?"disable":"verify-full",onnotice:()=>{}});
+  const sql=postgres(url.toString(),{max:1,prepare:false,connect_timeout:3,ssl:(loopback||routed)?"disable":"verify-full",onnotice:()=>{}});
   const exec:Execute=(q,v)=>sql.unsafe(q,v);
   const db={
     prepare:(q:string)=>new Statement(q,exec),
