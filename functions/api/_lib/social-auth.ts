@@ -1,3 +1,4 @@
+import { sameMojiOrigin } from "./same-origin";
 import { Hono, type Context } from "hono";
 
 import { bodyLimit } from "hono/body-limit";
@@ -134,8 +135,7 @@ async function readCredentials(c: Context<AuthEnv>, registering: boolean) {
 }
 
 function validOrigin(c: Context<AuthEnv>) {
-  const origin = c.req.header("Origin");
-  return !!origin && origin === new URL(c.req.url).origin;
+  return sameMojiOrigin(c.req.url, c.req.header("origin"));
 }
 
 async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "register" | "login") {

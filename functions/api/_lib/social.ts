@@ -1,3 +1,4 @@
+import { sameMojiOrigin } from "./same-origin";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getSocialUser } from "./social-auth";
@@ -13,7 +14,7 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
   router.use("*", async(c,next)=>{
     c.header("Cache-Control","no-store");
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-      if (c.req.header("origin") !== new URL(c.req.url).origin) return c.json({error:"拒绝跨站请求"},403);
+      if (!sameMojiOrigin(c.req.url,c.req.header("origin"))) return c.json({error:"拒绝跨站请求"},403);
     }
     await next();
   });
