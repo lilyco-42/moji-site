@@ -63,13 +63,26 @@ jobs:
       deployments: write
     steps:
       - uses: actions/checkout@v5
+
+      # 直接用仓库 devDependencies 里的 wrangler（4.170.0），不经过 wrangler-action：
+      # 后者会 `npm i wrangler@3.90.0`，与本项目的 @cloudflare/workers-types@5 冲突（ERESOLVE）。
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
       - uses: actions/download-artifact@v5
         with:
           name: dist
           path: dist
+
+      - name: Report dist
+        run: echo "dist: $(du -sh dist | cut -f1), files: $(find dist -type f | wc -l)"
+
       - name: Publish to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=moji --branch=main
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler pages deploy dist --project-name=moji --branch=main
