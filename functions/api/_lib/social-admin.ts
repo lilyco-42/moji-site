@@ -7,6 +7,7 @@ import { sameMojiOrigin } from "./same-origin";
 type B = ModerationBindings & {DB: D1Database; MOJI_ADMIN_USER_ID?: string};
 type Admin = {id:string};
 const pageSize = 25;
+const now=()=>Math.floor(Date.now()/1000);
 const readPage = (raw?: string) => {
   const n=Number(raw ?? 1);
   return Number.isSafeInteger(n) && n >= 1 && n <= 200 ? n : null;
@@ -32,11 +33,11 @@ export function createAdminRoutes() {
     if (!page || q.length>24) return c.json({error:"搜索参数无效"},400);
     const escaped=q.toLowerCase().replace(/[!_%]/g,c=>"!"+c);
     const rows=await c.env.DB.prepare(
-      "SELECT u.id,u.username,u.created_at,CASE WHEN b.user_id IS NULL THEN 0 ELSE 1 END AS banned,CASE WHEN e.user_id IS NULL THEN 0 ELSE 1 END AS email_verified "+
-      "FROM social_users u LEFT JOIN moji_social_user_bans b ON b.user_id=u.id LEFT JOIN moji_social_user_emails e ON e.user_id=u.id "+
+      "SELECT u.id,u.username,u.created_at,CASE WHEN b.user_id IS NULL THEN 0 ELSE 1 END AS banned,b.expires_at,CASE WHEN e.user_id IS NULL THEN 0 ELSE 1 END AS email_verified "+
+      "FROM social_users u LEFT JOIN moji_social_user_bans b ON b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?) LEFT JOIN moji_social_user_emails e ON e.user_id=u.id "+
       "WHERE LOWER(u.username) LIKE ? ESCAPE '!' ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",
-    ).bind("%"+escaped+"%",pageSize+1,(page-1)*pageSize).all<{id:string;username:string;created_at:number;banned:number;email_verified:number}>();
-    return c.json({items:rows.results.slice(0,pageSize).map(r=>({id:r.id,username:r.username,createdAt:Number(r.created_at),banned:Number(r.banned)===1,emailVerified:Number(r.email_verified)===1})),page,hasMore:rows.results.length>pageSize&&page<200});
+    ).bind(now(),"%"+escaped+"%",pageSize+1,(page-1)*pageSize).all<{id:string;username:string;created_at:number;banned:number;expires_at:number|null;email_verified:number}>();
+    return c.json({items:rows.results.slice(0,pageSize).map(r=>({id:r.id,username:r.username,createdAt:Number(r.created_at),banned:Number(r.banned)===1,bannedUntil:r.expires_at==null?null:Number(r.expires_at),emailVerified:Number(r.email_verified)===1})),page,hasMore:rows.results.length>pageSize&&page<200});
   });
 
   router.get("/users/:id",async c=>{
@@ -44,20 +45,22 @@ export function createAdminRoutes() {
     if (!validSocialUserId(id)) return c.json({error:"用户编号无效"},400);
     const db=c.env.DB;
     const profile=await db.prepare(
-      "SELECT u.username,u.created_at,e.verified_at,b.banned_at,"+
+      "SELECT u.username,u.created_at,e.email,e.verified_at,b.banned_at,b.expires_at,"+
       "(SELECT COUNT(*) FROM moji_social_reactions r WHERE r.user_id=u.id AND r.kind='like') AS likes,"+
       "(SELECT COUNT(*) FROM moji_social_comments c WHERE c.user_id=u.id) AS comments "+
       "FROM social_users u LEFT JOIN moji_social_user_emails e ON e.user_id=u.id "+
-      "LEFT JOIN moji_social_user_bans b ON b.user_id=u.id WHERE u.id=?",
-    ).bind(id).first<{username:string;created_at:number;verified_at:number|null;banned_at:number|null;likes:number;comments:number}>();
+      "LEFT JOIN moji_social_user_bans b ON b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?) WHERE u.id=?",
+    ).bind(now(),id).first<{username:string;created_at:number;email:string|null;verified_at:number|null;banned_at:number|null;expires_at:number|null;likes:number;comments:number}>();
     if (!profile) return c.json({error:"用户不存在"},404);
     const recent=await db.prepare(
       "SELECT c.id,c.body,c.created_at,w.work_id,w.title FROM moji_social_comments c "+
       "JOIN moji_social_works w ON c.work_id=w.work_id WHERE c.user_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 5",
     ).bind(id).all<{id:string;body:string;created_at:number;work_id:string;title:string}>();
     return c.json({username:profile.username,createdAt:Number(profile.created_at),
+      verifiedEmail:profile.verified_at==null?null:profile.email,
       emailVerifiedAt:profile.verified_at==null?null:Number(profile.verified_at),
       bannedAt:profile.banned_at==null?null:Number(profile.banned_at),
+      bannedUntil:profile.expires_at==null?null:Number(profile.expires_at),
       likeCount:Number(profile.likes),commentCount:Number(profile.comments),
       recentComments:recent.results.map(r=>({id:r.id,body:r.body,createdAt:Number(r.created_at),workId:r.work_id,title:r.title}))});
   });
@@ -76,7 +79,7 @@ export function createAdminRoutes() {
   router.post("/users/:id/moderation",bodyLimit({maxSize:1800,onError:c=>c.json({error:"内容过长"},413)}),async c=>{
     const id=c.req.param("id"), body=await c.req.json().catch(()=>null);
     if (!validSocialUserId(id) || (body?.action!=="ban"&&body?.action!=="unban") || (body.reason!==undefined&&typeof body.reason!=="string")) return c.json({error:"管理操作无效"},400);
-    const result=await moderateUser(c.env.DB,c.get("admin").id,id,body.action,body.reason??"");
+    const result=await moderateUser(c.env.DB,c.get("admin").id,id,body.action,body.reason??"",body.duration);
     return result.ok ? c.json(result) : c.json({error:result.error},result.status);
   });
 

@@ -22,7 +22,7 @@ try {
   await writeFile(file,modules.outputFiles[0].contents);
   const {createAuthRoutes,moderateUser,openSocialPostgres}=createRequire(import.meta.url)(file);
   const local=process.env.MOJI_TEST_LOCAL_POSTGRES;
-  let DB, migrate;
+  let DB, migrate, migrateTimed;
   if(local) {
     const url=new URL(local);
     assert.equal(url.hostname,"127.0.0.1");
@@ -33,6 +33,7 @@ try {
     if(!(await admin`SELECT 1 FROM pg_roles WHERE rolname='moji_social_app'`).length) await admin`CREATE ROLE moji_social_app`;
     await admin.unsafe(await readFile("supabase/migrations/0003_moji_social.sql","utf8")).simple();
     migrate=async()=>admin.unsafe(await readFile("supabase/migrations/0006_moji_moderation.sql","utf8")).simple();
+    migrateTimed=async()=>admin.unsafe(await readFile("supabase/migrations/0007_moji_timed_bans.sql","utf8")).simple();
     const scoped=openSocialPostgres(local,true);
     close=async()=>{await scoped.close();await admin.end();}; DB=scoped.db;
   } else {
@@ -41,6 +42,7 @@ try {
     close=async()=>db.close();
     db.exec(await readFile("migrations/0001_social_auth.sql","utf8"));
     migrate=async()=>db.exec(await readFile("migrations/0005_social_moderation.sql","utf8"));
+    migrateTimed=async()=>db.exec(await readFile("migrations/0006_social_timed_bans.sql","utf8"));
     DB={prepare(sql){
       const stmt=db.prepare(sql);
       return {bind(...args){ const write=()=>({meta:{changes:stmt.run(...args).changes}});
@@ -69,26 +71,48 @@ try {
   }
   const alice=await register("alice"), bob=await register("bob");
   assert.equal((await (await request("/session",{cookie:bob.cookie})).json()).user.id,bob.id,"works before migration while disabled");
-  await migrate();await migrate();enabled=true;
+  await migrate();await migrate();await migrateTimed();if(local)await migrateTimed();enabled=true;
   assert.equal((await moderateUser(DB,alice.id,alice.id,"ban","reason")).status,400);
   assert.equal((await moderateUser(DB,alice.id,randomUUID(),"ban","reason")).status,404);
   assert.equal((await moderateUser(DB,alice.id,bob.id,"ban","")).status,400);
   assert.equal((await moderateUser(DB,alice.id,bob.id,"destroy","reason")).status,400);
-  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Repeated spam"),{ok:true,banned:true,changed:true});
-  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Again"),{ok:true,banned:true,changed:false});
+  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Repeated spam"),{ok:true,banned:true,changed:true,expiresAt:null});
+  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Again"),{ok:true,banned:true,changed:false,expiresAt:null});
   assert.equal((await (await request("/session",{cookie:bob.cookie})).json()).user,null);
   const login=await request("/login",{method:"POST",body:{username:"bob",password}});
   assert.equal(login.status,403);assert.equal(login.headers.get("set-cookie"),null);
   assert.equal((await (await request("/session",{cookie:alice.cookie})).json()).user.id,alice.id);
-  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"unban"),{ok:true,banned:false,changed:true});
+  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"unban"),{ok:true,banned:false,changed:true,expiresAt:null});
   assert.equal((await (await request("/session",{cookie:bob.cookie})).json()).user,null);
   const accepted=await request("/login",{method:"POST",body:{username:"bob",password}});
   assert.equal(accepted.status,200);
   const fresh=accepted.headers.get("set-cookie").split(";")[0];
-  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"unban"),{ok:true,banned:false,changed:false});
+  assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"unban"),{ok:true,banned:false,changed:false,expiresAt:null});
   assert.equal((await (await request("/session",{cookie:fresh})).json()).user.id,bob.id);
   const audit=await DB.prepare("SELECT COUNT(*) AS count FROM moji_social_admin_audit WHERE subject_id=?").bind(bob.id).first();
   assert.equal(Number(audit.count),4);
+  assert.equal((await moderateUser(DB,alice.id,bob.id,"ban","Repeated spam","toString")).status,400);
+  const now=Date.now, start=Math.floor(now()/1000);
+  Date.now=()=>start*1000;
+  try {
+    const hour=start+3600;
+    assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Timed spam","hour"),{ok:true,banned:true,changed:true,expiresAt:hour});
+    assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Don't extend","month"),{ok:true,banned:true,changed:false,expiresAt:hour});
+    const events=await DB.prepare("SELECT expires_at FROM moji_social_admin_audit WHERE subject_id=? AND reason=?").bind(bob.id,"Don't extend").first();
+    assert.equal(Number(events.expires_at),hour);
+    assert.equal((await (await request("/session",{cookie:fresh})).json()).user,null);
+    Date.now=()=>(hour-1)*1000;
+    assert.equal((await request("/login",{method:"POST",body:{username:"bob",password}})).status,403);
+    Date.now=()=>hour*1000;
+    const later=await request("/login",{method:"POST",body:{username:"bob",password}});
+    assert.equal(later.status,200);
+    const laterToken=later.headers.get("set-cookie").split(";")[0];
+    assert.equal((await (await request("/session",{cookie:fresh})).json()).user,null,"older session stays revoked at expiry");
+    assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"unban"),{ok:true,banned:false,changed:false,expiresAt:null});
+    assert.equal((await (await request("/session",{cookie:laterToken})).json()).user.id,bob.id,"unban of expired ban keeps fresh login");
+    assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Second offence","week"),{ok:true,banned:true,changed:true,expiresAt:hour+604800});
+    assert.equal((await (await request("/session",{cookie:laterToken})).json()).user,null);
+  } finally {Date.now=now;}
   console.log((local?"PostgreSQL":"SQLite")+": moderation and authentication checks passed");
 } finally {
   await close();

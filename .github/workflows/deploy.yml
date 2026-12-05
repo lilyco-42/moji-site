@@ -34,6 +34,13 @@ jobs:
       - name: Typecheck Pages Functions
         run: npx --no-install tsc -p tsconfig.functions.json
 
+      - name: Test Moji accounts and moderation
+        run: |
+          node scripts/test-admin-access.mjs
+          node scripts/test-social-moderation.mjs
+          node scripts/test-comment-replies.mjs
+          node scripts/test-registration-guard.mjs
+
       - name: Build static site
         run: npm run build
 

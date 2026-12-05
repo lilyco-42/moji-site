@@ -2,13 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Heart, Shield, UserRound } from "lucide-react";
 import { CommunitySection } from "./Social";
 
-type User = { id: string; username: string; createdAt: number; banned: boolean; emailVerified: boolean };
-type Detail = { username: string; createdAt: number; emailVerifiedAt: number | null; bannedAt: number | null; likeCount: number;
+type User = { id: string; username: string; createdAt: number; banned: boolean; bannedUntil: number | null; emailVerified: boolean };
+type Detail = { username: string; createdAt: number; verifiedEmail: string | null; emailVerifiedAt: number | null; bannedAt: number | null; bannedUntil: number | null; likeCount: number;
   commentCount: number; recentComments: { id: string; body: string; createdAt: number; workId: string; title: string }[] };
 type Like = { id: string; title: string; likedAt: number };
 type Page<T> = { items: T[]; page: number; hasMore: boolean };
 type Result<T> = { state: "loading" } | { state: "error"; error: string } | { state: "ok"; data: Page<T> };
 type Action = "ban" | "unban";
+const durations = {hour:"1 小时",day:"1 天",week:"7 天",month:"30 天",permanent:"永久（手动解封）"} as const;
+type Duration = keyof typeof durations;
+const timeFormatter=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+const chinaTime=(seconds:number)=>Number.isFinite(seconds)?timeFormatter.format(seconds*1000)+"（UTC+8）":"—";
 type Confirm = { user: User; action: Action };
 
 const button = "row min-h-9 rounded-lg border border-white/10 px-3 py-1.5 text-sm text-ink-200 disabled:cursor-not-allowed disabled:opacity-50";
@@ -54,6 +58,7 @@ export function AdminUsers() {
   const [likes, setLikes] = useState<Result<Like>>({ state: "loading" });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [reason, setReason] = useState("");
+  const [duration, setDuration] = useState<Duration>("day");
   const [writing, setWriting] = useState(false);
   const busy = useRef(false);
   const [notice, setNotice] = useState("");
@@ -112,6 +117,7 @@ export function AdminUsers() {
     setNotice("");
     setWriteError("");
     setReason("");
+    setDuration("day");
     setConfirm({ user, action: user.banned ? "unban" : "ban" });
   }
 
@@ -123,16 +129,16 @@ export function AdminUsers() {
     setWriting(true);
     setWriteError("");
     try {
-      const result = await request<{ ok: boolean; banned: boolean }>("/users/" + encodeURIComponent(user.id) + "/moderation", {
+      const result = await request<{ ok: boolean; banned: boolean; expiresAt: number | null }>("/users/" + encodeURIComponent(user.id) + "/moderation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, reason: reason.trim() }),
+        body: JSON.stringify({ action, reason: reason.trim(), ...(action==="ban"?{duration}:{}) }),
       });
       if (!result.ok || typeof result.banned !== "boolean") throw new Error("未能确认更新结果，请刷新后再检查。");
       setUsers(current => current.state === "ok" ? { ...current, data: { ...current.data,
-        items: current.data.items.map(row => row.id === user.id ? { ...row, banned: result.banned } : row),
+        items: current.data.items.map(row => row.id === user.id ? { ...row, banned: result.banned, bannedUntil:result.expiresAt } : row),
       } } : current);
-      setSelected(current => current?.id === user.id ? { ...current, banned: result.banned } : current);
+      setSelected(current => current?.id === user.id ? { ...current, banned: result.banned, bannedUntil:result.expiresAt } : current);
       if (selectedId === user.id) setLikeReload(n => n + 1);
       setNotice("@" + user.username + (result.banned ? " 已封禁。" : " 已解封。"));
       setConfirm(null);
@@ -168,9 +174,9 @@ export function AdminUsers() {
             </tr></thead>
             <tbody>{users.data.items.map(user => <tr key={user.id} className="border-t border-white/10 text-ink-300">
               <th scope="row" className="break-all px-2 py-2 text-ink-100"><UserRound size={13} className="mr-1 inline" aria-hidden />@{user.username}</th>
-              <td className="whitespace-nowrap px-2 py-2">{date(user.createdAt)}</td>
+              <td className="whitespace-nowrap px-2 py-2">{chinaTime(user.createdAt)}</td>
               <td className="whitespace-nowrap px-2 py-2">{user.emailVerified ? "已验证" : "未验证"}</td>
-              <td className="whitespace-nowrap px-2 py-2">{user.banned ? "已封禁" : "正常"}</td>
+              <td className="whitespace-nowrap px-2 py-2">{user.banned ? (user.bannedUntil ? "至 "+chinaTime(user.bannedUntil) : "永久封禁") : "正常"}</td>
               <td className="px-2 py-2"><div className="flex flex-wrap gap-1.5">
                 <button className={button} type="button" onClick={() => seeLikes(user)} aria-label={"查看 @" + user.username + " 的用户详情"}>用户详情</button>
                 <button className={button} type="button" disabled={writing}
@@ -185,6 +191,12 @@ export function AdminUsers() {
     {confirm && <CommunitySection title={(confirm.action === "ban" ? "确认封禁 @" : "确认解封 @") + confirm.user.username}>
       <form className="space-y-3" onSubmit={moderate}>
         <p className={subdued}>{confirm.action === "ban" ? "封禁会撤销该用户的现有登录，阻止再次登录。" : "解封后，该用户可重新登录。"}</p>
+        {confirm.action==="ban" && <label className="block text-sm text-ink-300">封禁时长
+          <select className={input + " mt-1 block"} value={duration} disabled={writing}
+            onChange={event => setDuration(event.target.value as Duration)}>
+            {Object.entries(durations).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>}
         <label className="block text-sm text-ink-300">操作原因
           <textarea key={confirm.user.id + confirm.action} autoFocus className={input + " mt-1 block"} value={reason} disabled={writing} required maxLength={200}
             onChange={event => setReason(event.target.value)} rows={2} />
@@ -201,12 +213,13 @@ export function AdminUsers() {
         {detail.error ? <p role="alert" className={subdued}>{detail.error}</p> : !detail.data ? <p role="status" className={subdued}>正在加载详情…</p> : <>
           <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
             {[
-              ["注册日期", date(detail.data.createdAt)],
-              ["邮箱验证", detail.data.emailVerifiedAt ? date(detail.data.emailVerifiedAt) : "未验证"],
-              ["账号状态", detail.data.bannedAt ? "封禁于 " + date(detail.data.bannedAt) : "正常"],
+              ["注册时间", chinaTime(detail.data.createdAt)],
+              ["已验证邮箱", detail.data.verifiedEmail ?? "尚未验证邮箱"],
+              ["邮箱验证时间", detail.data.emailVerifiedAt ? chinaTime(detail.data.emailVerifiedAt) : "未验证"],
+              ["账号状态", detail.data.bannedAt ? (detail.data.bannedUntil ? "至 "+chinaTime(detail.data.bannedUntil) : "永久封禁") : "正常"],
               ["已赞作品", String(detail.data.likeCount)],
               ["公开评论", String(detail.data.commentCount)],
-            ].map(([label,value]) => <div key={label} className="rounded-lg border border-white/10 p-2"><dt className="text-ink-400">{label}</dt><dd className="mt-1 text-ink-100">{value}</dd></div>)}
+            ].map(([label,value]) => <div key={label} className="rounded-lg border border-white/10 p-2"><dt className="text-ink-400">{label}</dt><dd className="mt-1 break-all text-ink-100">{value}</dd></div>)}
           </dl>
           <h3 className="mb-2 mt-4 text-sm text-ink-300">最近公开评论</h3>
           {detail.data.recentComments.length === 0 ? <p className={subdued}>暂无评论。</p> : <ul className="space-y-1">

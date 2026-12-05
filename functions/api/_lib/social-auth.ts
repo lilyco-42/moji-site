@@ -1,4 +1,5 @@
 import { sameMojiOrigin } from "./same-origin";
+import { reserveSignup } from "./registration-guard";
 import { Hono, type Context } from "hono";
 
 import { bodyLimit } from "hono/body-limit";
@@ -68,9 +69,13 @@ function sessionToken(c: SessionContext) {
 export async function getSocialUser(c: SessionContext): Promise<PublicUser | null> {
   const token = sessionToken(c);
   if (!token || !c.env.DB) return null;
-  return c.env.DB.prepare(
-    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?" + (moderationEnabled(c.env) ? " AND NOT EXISTS (SELECT 1 FROM moji_social_user_bans b WHERE b.user_id=u.id)" : ""),
-  ).bind(await sha256(token), seconds()).first<PublicUser>();
+  const now = seconds(), tokenHash = await sha256(token);
+  const guarding = moderationEnabled(c.env);
+  const statement = c.env.DB.prepare(
+    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?" +
+    (guarding ? " AND NOT EXISTS (SELECT 1 FROM moji_social_user_bans b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?))" : ""),
+  );
+  return (guarding ? statement.bind(tokenHash,now,now) : statement.bind(tokenHash,now)).first<PublicUser>();
 }
 
 function cookie(token: string, maxAge: number) {
@@ -81,10 +86,10 @@ async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUse
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const oldToken = sessionToken(c);
   const tokenHash = await sha256(token);
-  const expires = seconds() + SESSION_AGE;
+  const now = seconds(), expires = now + SESSION_AGE;
   const guarding = moderationEnabled(c.env);
   const insert = guarding
-    ? db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM moji_social_user_bans WHERE user_id=?)").bind(tokenHash,user.id,expires,user.id)
+    ? db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM moji_social_user_bans WHERE user_id=? AND (expires_at IS NULL OR expires_at>?))").bind(tokenHash,user.id,expires,user.id,now)
     : db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(tokenHash,user.id,expires);
   const statements = [insert];
   if (oldToken) statements.push(db.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(oldToken)));
@@ -144,7 +149,7 @@ function validOrigin(c: Context<AuthEnv>) {
   return sameMojiOrigin(c.req.url, c.req.header("origin"));
 }
 
-async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "register" | "login") {
+async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "login") {
   const now = seconds();
   const ip = (c.req.header("CF-Connecting-IP") ?? "local").slice(0, 64);
   const bucket = Math.floor(now / WINDOW_SECONDS);
@@ -152,7 +157,7 @@ async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "register
   const row = await db.prepare(
     "INSERT INTO social_auth_limits(bucket_key,expires_at,attempts) VALUES(?,?,1) "
     + "ON CONFLICT(bucket_key) DO UPDATE SET attempts=social_auth_limits.attempts+1 WHERE social_auth_limits.attempts<? RETURNING attempts",
-  ).bind(key, (bucket + 1) * WINDOW_SECONDS, action === "register" ? 8 : 20).first<{ attempts: number }>();
+  ).bind(key, (bucket + 1) * WINDOW_SECONDS, 20).first<{ attempts: number }>();
   // Bound retention without growing every request into a cleanup query.
   if (crypto.getRandomValues(new Uint8Array(1))[0] < 4) {
     await db.batch([
@@ -202,7 +207,11 @@ export function createAuthRoutes() {
     catch (error) { return c.json({ ok: false, error: (error as Error).message }, 400); }
     const db = c.env.DB!;
     if (emailEnabled(c.env) && !input.email) return c.json({error:"注册需要填写邮箱"},400);
-    if (!await mayAttempt(c, db, "register")) return c.json({ ok: false, error: "注册过于频繁，请稍后再试" }, 429);
+    const quota=await reserveSignup(db,{ip:c.req.header("CF-Connecting-IP"),email:emailEnabled(c.env)?input.email:null,pepper:c.env.MOJI_EMAIL_PEPPER});
+    if (!quota.ok) {
+      c.header("Retry-After",String(quota.retryAfter));
+      return c.json({ok:false,error:"注册请求暂时无法完成，请稍后再试或登录已有账号"},quota.status);
+    }
     const user = { id: crypto.randomUUID(), username: input.username };
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
     const result = await db.prepare(
