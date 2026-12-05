@@ -1692,7 +1692,7 @@ async function mangaDexCoverMetadata(id:string):Promise<Response>{
   try{
     const response=await fetch(MD_API+"/manga/"+id+"?includes%5B%5D=cover_art",{
       headers:{"User-Agent":"moji-site/1.0 (manga catalog reader)",Accept:"application/json"},
-      redirect:"error",signal:AbortSignal.timeout(2600),
+      signal:AbortSignal.timeout(3000),
     });
     if(!response.ok)return Response.json({cover:null},{status:response.status===404?404:503});
     return Response.json(mangaDexArtwork(id,await response.json()));
@@ -1710,19 +1710,19 @@ app.get("/catalog-cover-image/:id",async context=>{
   if(cached)return cached;
   const metadata=await withEdgeCache(new URL("/api/catalog-cover/"+fullId+"?schema=2",context.req.url).href,
     {seconds:3600},()=>mangaDexCoverMetadata(key.id),promise=>context.executionCtx.waitUntil(promise));
-  if(!metadata.ok)return context.body(null,metadata.status===404?404:502);
+  if(!metadata.ok)return context.body(null,metadata.status===404?404:502,{"X-Moji-Cover-Stage":"metadata"});
   const {cover}=await metadata.json() as {cover:string|null};
   if(!cover)return context.body(null,404);
   try{
     const response=await fetch(cover,{redirect:"error",headers:{Accept:"image/jpeg,image/webp,image/png"},
       signal:AbortSignal.timeout(3500)});
     const mime=(response.headers.get("content-type")??"").split(";")[0].trim().toLowerCase();
-    if(!response.ok||!["image/jpeg","image/png","image/webp","image/avif"].includes(mime))return context.body(null,502);
+    if(!response.ok||!["image/jpeg","image/png","image/webp","image/avif"].includes(mime))return context.body(null,502,{"X-Moji-Cover-Stage":"image"});
     const out=new Response(response.body,{headers:{"Content-Type":mime,"X-Content-Type-Options":"nosniff",
       "Cache-Control":"public, max-age=86400"}});
     context.executionCtx.waitUntil(caches.default.put(cacheKey,out.clone()).catch(()=>{}));
     return out;
-  }catch{return context.body(null,502);}
+  }catch{return context.body(null,502,{"X-Moji-Cover-Stage":"image"});}
 });
 
 // ---------- 在线试读：MangaDex（兜底） ----------
