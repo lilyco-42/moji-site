@@ -1,13 +1,38 @@
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
-import { Bookmark, Heart, MessageCircle } from "lucide-react";
+import type { FormEvent, ReactNode } from "react";
+import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, UserRound } from "lucide-react";
 
 type User = {id:string;username:string};
 type Comment = {id:string;body:string;username:string;createdAt:number;mine:boolean};
 type WorkState = {liked:boolean;favorited:boolean;likes:number;comments:Comment[]};
 type Saved = {id:string;title:string;href:string};
-const button = "flex min-h-9 items-center gap-2 rounded-xl border border-white/15 px-3 py-1.5 text-sm text-ink-100 hover:bg-white/10 disabled:opacity-50";
-const field = "w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-ink-100 focus:border-white/40 focus:outline-none";
+const button = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-[13px] text-ink-300 transition hover:bg-ink-700 hover:text-ink-100 disabled:opacity-50";
+const primary = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white disabled:opacity-50";
+const field = "composer mt-1.5 block w-full rounded-xl px-3.5 py-2.5 text-[14px] text-ink-100 placeholder:text-ink-400 focus:outline-none";
+const muted = "px-1 text-[13px] text-ink-400";
+const activeButton = " border-ink-400 bg-ink-700 text-ink-100";
+const savedHref = (item: Saved) =>
+  /^#\/series\/[A-Za-z0-9%._~-]+$/.test(item.href) ? item.href : "#/series/" + encodeURIComponent(item.id);
+
+// Matches the Section spacing and type on the main page and in the chapter directory.
+export function CommunitySection({ title, aside, children, className = "" }: {
+  title: string; aside?: ReactNode; children: ReactNode; className?: string;
+}) {
+  return (
+    <section className={"mt-8 " + className}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
+        <h2 className="text-[13px] font-medium text-ink-300">{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Loading({ children }: { children: ReactNode }) {
+  return <p role="status" className={muted + " flex items-center gap-2"}><Loader2 size={15} className="animate-spin" aria-hidden="true" />{children}</p>;
+}
+
 async function api<T>(url:string,method="GET",body?:unknown):Promise<T>{
   const response=await fetch(url,{method,credentials:"same-origin",headers:body===undefined?undefined:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   const result=await response.json().catch(()=>null);
@@ -56,31 +81,69 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
       setPassword("");
     }catch(e){setErr((e as Error).message);}finally{setBusy(false);}
   }
-  return <section className="mx-auto max-w-xl px-4 py-8">
-    <p className="mb-2 text-xs tracking-wider text-ink-400">MOJI / BOOKSHELF</p>
-    <h1 className="mb-5 text-2xl font-semibold text-ink-100">{user?"我的收藏":register?"注册墨页账号":"登录墨页"}</h1>
-    {account.loading?<p className="text-sm text-ink-400">正在检查登录…</p>:<form className="space-y-3 rounded-2xl border border-white/10 p-4" onSubmit={submit}>
-      {user?<div className="flex items-center justify-between gap-3"><span className="truncate text-sm text-ink-300">@{user.username}</span><button className={button} disabled={busy}>退出登录</button></div>:
-        <>
-          <label className="block text-sm text-ink-300">用户名<input className={field} value={username} onChange={e=>setName(e.target.value)} autoComplete="username" required minLength={3} maxLength={24}/></label>
-          <label className="block text-sm text-ink-300">密码<input className={field} type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete={register?"new-password":"current-password"} required minLength={12} maxLength={128}/></label>
-          {register&&<p className="text-xs text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
-          <div className="flex flex-wrap gap-2">
-            <button className={button} disabled={busy}>{busy?"提交中…":register?"注册并登录":"登录"}</button>
-            <button type="button" className={button} onClick={()=>{setRegister(!register);setErr("");}}>{register?"已有账号":"创建账号"}</button>
-          </div>
-        </>}
-      {err&&<p role="alert" className="text-sm text-red-300">{err}</p>}
-    </form>}
-    {user&&<div className="mt-5">
-      {collectionError?<p role="alert" className="text-sm text-red-300">{collectionError}</p>:!ready?<p className="text-sm text-ink-400">正在加载收藏…</p>:!saved.length?<p className="text-sm text-ink-400">还没有收藏。在作品详情点「收藏」，就能回这里继续读。</p>:
-        <ul className="divide-y divide-white/10 rounded-xl border border-white/10">{saved.map(item=><li key={item.id}><a className="block px-4 py-3 text-sm text-ink-100 hover:bg-white/10" href={item.href}>{item.title}</a></li>)}</ul>}
-      {(page>1||more)&&<div className="mt-4 flex gap-2">
-        <button className={button} disabled={page===1||!ready} onClick={()=>setPage(page-1)}>上一页</button>
-        <button className={button} disabled={!more||!ready} onClick={()=>setPage(page+1)}>下一页</button>
-      </div>}
-    </div>}
-  </section>;
+  return (
+    <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
+      <h1 className="flex items-center gap-2 text-[22px] font-semibold tracking-tight text-ink-100">
+        {user ? <Bookmark size={19} aria-hidden="true" /> : <UserRound size={19} aria-hidden="true" />}
+        {user ? "我的收藏" : register ? "注册墨页账号" : "登录墨页"}
+      </h1>
+      <p className="mt-1 text-sm text-ink-400">
+        {user ? "在这里继续阅读喜欢的作品。" : "登录后收藏作品、点赞，也可以和其他读者聊漫画。"}
+      </p>
+      {account.loading ? (
+        <div className="mt-8"><Loading>正在检查登录…</Loading></div>
+      ) : (
+        <form onSubmit={submit} className={user ? "mt-6" : "mt-6 max-w-sm space-y-4"}>
+          {user ? (
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 px-3.5 py-2">
+              <UserRound size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-[13px] text-ink-300">@{user.username}</span>
+              <button className={button + " shrink-0"} disabled={busy}>{busy ? "正在退出…" : "退出登录"}</button>
+            </div>
+          ) : (
+            <>
+              <label className="block text-[13px] text-ink-300">
+                用户名
+                <input className={field} value={username} onChange={e => setName(e.target.value)} autoComplete="username" required minLength={3} maxLength={24} />
+              </label>
+              <label className="block text-[13px] text-ink-300">
+                密码
+                <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} required minLength={12} maxLength={128} />
+              </label>
+              {register && <p className="text-[12px] text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button className={primary} disabled={busy}><LogIn size={15} aria-hidden="true" />{busy ? "提交中…" : register ? "注册并登录" : "登录"}</button>
+                <button type="button" className={button} disabled={busy} onClick={() => { setRegister(!register); setErr(""); }}>
+                  {register ? "已有账号" : "创建账号"}
+                </button>
+              </div>
+            </>
+          )}
+          {err && <p role="alert" className="mt-3 text-[12px] text-[#f2a4a4]">{err}</p>}
+        </form>
+      )}
+      {user && (
+        <CommunitySection title="收藏作品">
+          {collectionError ? <p role="alert" className="px-1 text-[12px] text-[#f2a4a4]">{collectionError}</p>
+            : !ready ? <Loading>正在加载收藏…</Loading>
+            : !saved.length ? <p className={muted}>还没有收藏。在作品详情点「收藏」，就能回这里继续读。</p>
+            : <ul className="space-y-0.5">
+                {saved.map(item => <li key={item.id}>
+                  <a className="row flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-ink-100" href={savedHref(item)}>
+                    <Bookmark size={15} className="shrink-0 text-ink-400" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate" title={item.title}>{item.title}</span>
+                    <ChevronRight size={14} className="shrink-0 text-ink-400" aria-hidden="true" />
+                  </a>
+                </li>)}
+              </ul>}
+          {(page > 1 || more) && <div className="mt-4 flex items-center gap-2">
+            <button type="button" className={button} disabled={page === 1 || !ready} onClick={() => setPage(page - 1)}><ChevronLeft size={14} aria-hidden="true" />上一页</button>
+            <button type="button" className={button} disabled={!more || !ready} onClick={() => setPage(page + 1)}>下一页<ChevronRight size={14} aria-hidden="true" /></button>
+          </div>}
+        </CommunitySection>
+      )}
+    </div>
+  );
 }
 export function WorkSocial({id,user}:{id:string;user:User|null}){
   const [state,setState]=useState<WorkState|null>(null);
@@ -102,24 +165,58 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
     finally{setBusy(false);}
     return true;
   }
-  return <section className="mt-8 space-y-4 rounded-2xl border border-white/10 p-4" aria-label="作品互动">
-    <div className="flex flex-wrap items-center gap-2">
-      <button type="button" aria-pressed={state?.liked??false} className={button} disabled={busy||!state} onClick={()=>void write("/reaction/like","PUT",{active:!state?.liked})}><Heart size={17} fill={state?.liked?"currentColor":"none"}/>{state?.liked?"已点赞":"点赞"} {state?.likes??""}</button>
-      <button type="button" aria-pressed={state?.favorited??false} className={button} disabled={busy||!state} onClick={()=>void write("/reaction/favorite","PUT",{active:!state?.favorited})}><Bookmark size={17} fill={state?.favorited?"currentColor":"none"}/>{state?.favorited?"已收藏":"收藏"}</button>
-      {!user&&<a href="#/account" className="px-1 text-sm text-ink-400 underline">登录后互动</a>}
-    </div>
-    <h2 className="flex items-center gap-2 text-base font-semibold text-ink-100"><MessageCircle size={17}/>评论</h2>
-    {user&&<form className="space-y-2" onSubmit={async e=>{e.preventDefault();if(await write("/comments","POST",{body:comment}))setComment("");}}>
-      <label className="sr-only" htmlFor="moji-comment">发表评论</label>
-      <textarea id="moji-comment" className={field} rows={3} maxLength={500} placeholder="聊聊这部作品…" value={comment} onChange={e=>setComment(e.target.value)}/>
-      <button className={button} disabled={busy||!comment.trim()}>发表评论</button>
-    </form>}
-    {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
-    {state&&!state.comments.length&&<p className="text-sm text-ink-400">还没有评论。</p>}
-    <ul className="divide-y divide-white/10">{state?.comments.map(item=><li className="py-3" key={item.id}>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-400"><strong className="text-ink-200">{item.username}</strong><time>{new Date(item.createdAt*1000).toLocaleDateString("zh-CN")}</time>
-      {item.mine&&<button type="button" className="ml-auto min-h-8 underline" disabled={busy} onClick={()=>{if(confirm("删除这条评论？"))void write("/comments/"+encodeURIComponent(item.id),"DELETE");}}>删除</button>}</div>
-      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-100">{item.body}</p>
-    </li>)}</ul>
-  </section>;
+  return (
+    <CommunitySection title="作品互动">
+      <div className="flex flex-wrap items-center gap-2 px-1">
+        <button type="button" aria-pressed={state?.liked ?? false} className={button + (state?.liked ? activeButton : "")}
+          disabled={busy || !state} onClick={() => void write("/reaction/like", "PUT", { active: !state?.liked })}>
+          <Heart size={16} fill={state?.liked ? "currentColor" : "none"} aria-hidden="true" />
+          {state?.liked ? "已点赞" : "点赞"}{state ? <span className="tabular-nums text-ink-400">{state.likes}</span> : null}
+        </button>
+        <button type="button" aria-pressed={state?.favorited ?? false} className={button + (state?.favorited ? activeButton : "")}
+          disabled={busy || !state} onClick={() => void write("/reaction/favorite", "PUT", { active: !state?.favorited })}>
+          <Bookmark size={16} fill={state?.favorited ? "currentColor" : "none"} aria-hidden="true" />
+          {state?.favorited ? "已收藏" : "收藏"}
+        </button>
+      </div>
+
+      <CommunitySection className="!mt-6" title="读者评论"
+        aside={!user ? <a href="#/account" className="row inline-flex min-h-9 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">登录后互动<ChevronRight size={14} aria-hidden="true" /></a> : undefined}>
+        {user && (
+          <form className="mb-4 space-y-2.5 px-1" onSubmit={async e => {
+            e.preventDefault();
+            if (await write("/comments", "POST", { body: comment })) setComment("");
+          }}>
+            <label className="sr-only" htmlFor="moji-comment">发表评论</label>
+            <textarea id="moji-comment" className={field + " resize-y"} rows={3} maxLength={500}
+              placeholder="聊聊这部作品…" value={comment} onChange={e => setComment(e.target.value)} />
+            <button className={primary} disabled={busy || !comment.trim()}>
+              <MessageCircle size={15} aria-hidden="true" />发表评论
+            </button>
+          </form>
+        )}
+        {error && <p role="alert" className="px-1 text-[12px] text-[#f2a4a4]">{error}</p>}
+        {!state && !error && <Loading>正在读取评论…</Loading>}
+        {state && !state.comments.length && <p className={muted}>还没有评论。</p>}
+        {state && state.comments.length > 0 && (
+          <ul className="space-y-0.5">
+            {state.comments.map(item => {
+              const date = new Date(item.createdAt * 1000);
+              return (
+                <li className="row rounded-lg px-2.5 py-2.5" key={item.id}>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-400">
+                    <strong className="max-w-full break-words font-medium text-ink-100">{item.username}</strong>
+                    <time dateTime={date.toISOString()}>{date.toLocaleDateString("zh-CN")}</time>
+                    {item.mine && <button type="button" className="ml-auto min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100 disabled:opacity-50"
+                      disabled={busy} onClick={() => { if (confirm("删除这条评论？")) void write("/comments/" + encodeURIComponent(item.id), "DELETE"); }}>删除</button>}
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-100">{item.body}</p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CommunitySection>
+    </CommunitySection>
+  );
 }

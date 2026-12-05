@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Flame } from "lucide-react";
+import { ChevronRight, Flame, Loader2 } from "lucide-react";
+import { CommunitySection } from "./Social";
 
 const PERIODS = { day: ["日榜", "24 小时"], week: ["周榜", "7 天"], year: ["年榜", "365 天"] } as const;
 const tabs = ["day", "week", "year"] as const;
@@ -52,22 +53,18 @@ export function HotRank() {
   const loading = !current && !error;
 
   return (
-    <section aria-labelledby="community-rank-title" className="rise mx-auto w-full max-w-4xl min-w-0 px-4 py-5 sm:px-6">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 id="community-rank-title" className="flex items-center gap-2 text-xl font-semibold text-ink-100">
-            <Flame className="size-5 text-amber-300" aria-hidden="true" />
-            社区热度榜
-          </h1>
-          <p className="mt-1 text-sm text-ink-300">最近 {selected[1]}，按用户互动计分</p>
-        </div>
-        <div role="group" aria-label="榜单时间范围" className="flex rounded-full border border-ink-600 bg-ink-850 p-1">
+    <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
+      <h1 className="flex items-center gap-2 text-[22px] font-semibold tracking-tight text-ink-100">
+        <Flame size={19} aria-hidden="true" />社区热度榜
+      </h1>
+      <p className="mt-1 text-sm text-ink-400">按点赞、收藏和参与评论的人数计分。</p>
+
+      <CommunitySection title={"最近 " + selected[1]} aside={
+        <div role="group" aria-label="榜单时间范围" className="flex max-w-full flex-wrap gap-0.5">
           {tabs.map((tab) => (
             <button
               type="button" key={tab} aria-pressed={period === tab}
-              className={period === tab
-                ? "rounded-full bg-ink-100 px-3 py-1.5 text-sm font-medium text-ink-950"
-                : "rounded-full px-3 py-1.5 text-sm text-ink-300 hover:bg-ink-700 hover:text-ink-100"}
+              data-active={period === tab} className="row min-h-9 rounded-lg px-2.5 text-[12px] text-ink-300 aria-pressed:text-ink-100"
               onClick={() => {
                 if (tab !== period) {
                   setFailed(null);
@@ -79,47 +76,47 @@ export function HotRank() {
             </button>
           ))}
         </div>
-      </header>
-
-      <div aria-busy={loading} className="rounded-xl border border-ink-700 bg-ink-850">
-        {loading ? (
-          <p role="status" className="p-6 text-center text-sm text-ink-300">加载热度榜…</p>
-        ) : error ? (
-          <div role="status" className="p-6 text-center text-sm text-ink-300">
-            热度榜暂不可用。
-            <button type="button" className="ml-1 text-ink-100 underline" onClick={() => {
-              setResults(null);
-              setFailed(null);
-              setAttempt((n) => n + 1);
-            }}>重试</button>
-          </div>
-        ) : current?.items.length ? (
-          <ol className="divide-y divide-ink-700">
-            {current.items.map((work, index) => (
-              <li key={work.id} className="min-w-0">
-                <a href={safeHref(work)} className="row flex min-w-0 items-center gap-3 px-3 py-3.5 sm:gap-4 sm:px-5">
-                  <span className={index < 3 ? "w-7 shrink-0 text-center font-semibold tabular-nums text-amber-300" : "w-7 shrink-0 text-center tabular-nums text-ink-300"}>
-                    {index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-ink-100" title={work.title}>{work.title}</span>
-                    <span className="mt-1 block text-xs text-ink-300">赞 {work.likes} · 收藏 {work.favorites} · 评论用户 {work.comments}</span>
-                  </span>
-                  <span className="shrink-0 text-right text-sm tabular-nums text-ink-100" aria-label={work.score + " 热度分"}>
-                    {work.score} <span className="text-xs text-ink-300">分</span>
-                  </span>
-                  <ArrowUpRight className="hidden size-4 shrink-0 text-ink-300 sm:block" aria-hidden="true" />
-                </a>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="p-6 text-center text-sm text-ink-300">这段时间还没有互动，去给喜欢的作品点个赞吧。</p>
-        )}
-      </div>
-      <p className="mt-3 text-xs leading-relaxed text-ink-300">
-        点赞 1 分，收藏 2 分，评论 3 分。同一用户对同一作品的多条评论只计一次。
-      </p>
-    </section>
+      }>
+        <div aria-busy={loading}>
+          {loading ? (
+            <p role="status" className="flex items-center gap-2 px-1 text-[13px] text-ink-400"><Loader2 size={15} className="animate-spin" aria-hidden="true" />正在读取榜单…</p>
+          ) : error ? (
+            <div role="status" className="flex items-center gap-2 px-1 text-[13px] text-ink-400">
+              热度榜暂不可用。
+              <button type="button" className="row min-h-9 rounded-lg px-2 text-[12px] text-ink-100" onClick={() => {
+                setResults(null);
+                setFailed(null);
+                setAttempt((n) => n + 1);
+              }}>重试</button>
+            </div>
+          ) : current?.items.length ? (
+            <ol className="space-y-0.5">
+              {current.items.map((work, index) => (
+                <li key={work.id} className="min-w-0">
+                  <a href={safeHref(work)} className="row flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:gap-3">
+                    <span className={"w-6 shrink-0 text-center text-[12px] tabular-nums " + (index < 3 ? "font-semibold text-ink-100" : "text-ink-400")}>
+                      {index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-ink-100" title={work.title}>{work.title}</span>
+                      <span className="mt-0.5 block break-words text-[11px] text-ink-400">赞 {work.likes} · 收藏 {work.favorites} · 评论用户 {work.comments}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-[12px] tabular-nums text-ink-300" aria-label={work.score + " 热度分"}>
+                      {work.score} 分
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-ink-400" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="px-1 text-[13px] text-ink-400">这段时间还没有互动，去给喜欢的作品点个赞吧。</p>
+          )}
+        </div>
+        <p className="mt-5 px-1 text-[11px] leading-relaxed text-ink-400">
+          点赞 1 分，收藏 2 分，评论 3 分。同一用户对同一作品的多条评论只计一次。
+        </p>
+      </CommunitySection>
+    </div>
   );
 }
