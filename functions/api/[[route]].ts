@@ -1,5 +1,5 @@
 import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
-import { coverIdentifier, kitsuCover, mangaDexCover, safeManwaCover } from "./_lib/catalog-cover";
+import { coverIdentifier, kitsuCover, mangaDexArtwork, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
@@ -1662,7 +1662,7 @@ const mwCoverProxy = (url: string): string => (url ? wcImageProxy(mwCdn(url)) : 
 app.get("/catalog-cover/:id",context=>{
   const key=coverIdentifier(context.req.param("id"));
   if(!key)return context.json({cover:null},400);
-  return withEdgeCache(context.req.url,{seconds:3600},async()=>{
+  return withEdgeCache(new URL("/api/catalog-cover/"+context.req.param("id")+"?schema=2",context.req.url).href,{seconds:3600},async()=>{
     if(key.source==="manwa"){
       const detail=await mwDetail(key.id);
       if(!detail)return context.json({cover:null},404);
@@ -1684,16 +1684,45 @@ app.get("/catalog-cover/:id",context=>{
       }
       return context.json({cover:null},absent?404:503);
     }
-    let response:Response;
-    try{
-      response=await fetch(MD_API+"/manga/"+key.id+"?includes%5B%5D=cover_art",{
-        headers:{"User-Agent":"moji-site/1.0 (manga catalog reader)",Accept:"application/json"},
-        signal:AbortSignal.timeout(3000),
-      });
-    }catch{return context.json({cover:null},503);}
-    if(!response.ok)return context.json({cover:null},response.status===404?404:503);
-    return context.json({cover:mangaDexCover(key.id,await response.json().catch(()=>null))});
+    return mangaDexCoverMetadata(key.id);
   },promise=>context.executionCtx.waitUntil(promise));
+});
+
+async function mangaDexCoverMetadata(id:string):Promise<Response>{
+  try{
+    const response=await fetch(MD_API+"/manga/"+id+"?includes%5B%5D=cover_art",{
+      headers:{"User-Agent":"moji-site/1.0 (manga catalog reader)",Accept:"application/json"},
+      redirect:"error",signal:AbortSignal.timeout(2600),
+    });
+    if(!response.ok)return Response.json({cover:null},{status:response.status===404?404:503});
+    return Response.json(mangaDexArtwork(id,await response.json()));
+  }catch{return Response.json({cover:null},{status:503});}
+}
+
+// Serve safe, exact-ID thumbnails via our domain. Browser cross-origin responses can
+// be blocked even when a server/head request for the same thumbnail succeeds.
+app.get("/catalog-cover-image/:id",async context=>{
+  const fullId=context.req.param("id");
+  const key=coverIdentifier(fullId);
+  if(key?.source!=="mangadex")return context.body(null,404);
+  const cacheKey=new Request("https://moji.internal/catalog-cover-image/v1/"+fullId);
+  const cached=await caches.default.match(cacheKey).catch(()=>undefined);
+  if(cached)return cached;
+  const metadata=await withEdgeCache(new URL("/api/catalog-cover/"+fullId+"?schema=2",context.req.url).href,
+    {seconds:3600},()=>mangaDexCoverMetadata(key.id),promise=>context.executionCtx.waitUntil(promise));
+  if(!metadata.ok)return context.body(null,metadata.status===404?404:502);
+  const {cover}=await metadata.json() as {cover:string|null};
+  if(!cover)return context.body(null,404);
+  try{
+    const response=await fetch(cover,{redirect:"error",headers:{Accept:"image/jpeg,image/webp,image/png"},
+      signal:AbortSignal.timeout(3500)});
+    const mime=(response.headers.get("content-type")??"").split(";")[0].trim().toLowerCase();
+    if(!response.ok||!["image/jpeg","image/png","image/webp","image/avif"].includes(mime))return context.body(null,502);
+    const out=new Response(response.body,{headers:{"Content-Type":mime,"X-Content-Type-Options":"nosniff",
+      "Cache-Control":"public, max-age=86400"}});
+    context.executionCtx.waitUntil(caches.default.put(cacheKey,out.clone()).catch(()=>{}));
+    return out;
+  }catch{return context.body(null,502);}
 });
 
 // ---------- 在线试读：MangaDex（兜底） ----------

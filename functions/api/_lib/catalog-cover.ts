@@ -10,13 +10,19 @@ export function coverIdentifier(value:string){
   return null;
 }
 
-export function mangaDexCover(id:string,payload:unknown):string|null{
-  if(!md.test("mangadex-"+id)||!payload||typeof payload!=="object")return null;
+export function mangaDexArtwork(id:string,payload:unknown):{cover:string|null;restricted?:true}{
+  if(!md.test("mangadex-"+id)||!payload||typeof payload!=="object")return {cover:null};
   const d=(payload as {data?:{id?:unknown;attributes?:{contentRating?:unknown};relationships?:{type?:unknown;attributes?:{fileName?:unknown}}[]}}).data;
-  if(d?.id!==id || d.attributes?.contentRating!=="safe" || !Array.isArray(d.relationships))return null;
+  if(d?.id!==id)return {cover:null};
+  if(d.attributes?.contentRating!=="safe")return typeof d.attributes?.contentRating==="string"?{cover:null,restricted:true}:{cover:null};
+  if(!Array.isArray(d.relationships))return {cover:null};
   const name=d.relationships.find(x=>x?.type==="cover_art")?.attributes?.fileName;
-  if(typeof name!=="string"||!/^[-_a-z0-9]{1,195}\.(?:jpe?g|png|webp|avif)$/i.test(name))return null;
-  return "https://uploads.mangadex.org/covers/"+id+"/"+name+".256.jpg";
+  if(typeof name!=="string"||!/^[-_a-z0-9]{1,195}\.(?:jpe?g|png|webp|avif)$/i.test(name))return {cover:null};
+  return {cover:"https://uploads.mangadex.org/covers/"+id+"/"+name+".256.jpg"};
+}
+
+export function mangaDexCover(id:string,payload:unknown):string|null{
+  return mangaDexArtwork(id,payload).cover;
 }
 
 export function safeManwaCover(raw:string):boolean {

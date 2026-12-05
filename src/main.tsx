@@ -8,7 +8,7 @@ import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
-import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover } from "./search-covers";
+import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER } from "./search-covers";
 import "./style.css";
 
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
@@ -756,7 +756,7 @@ function ResultArtwork({id,cover,title,eager,priority,detail=false}:{id:string;c
   return <div ref={box} className={(detail?"h-[168px] w-[124px] rounded-xl":"h-14 w-11 rounded-md")+" shrink-0 overflow-hidden bg-ink-750"}>
     {finding ? <span className="grid h-full w-full place-items-center text-ink-500" title="正在补查封面">
       <Loader2 className="animate-spin" size={14} aria-hidden="true" />
-    </span> : <Artwork src={resolved??initial} alt={title} width={detail?124:44} height={detail?168:56} eager={eager} priority={priority}
+    </span> : resolved===RESTRICTED_COVER ? <span className="grid h-full w-full place-items-center text-ink-500" title="分级限制，不展示封面" aria-label="分级限制，不展示封面"><ImageOff size={16} aria-hidden="true" /></span> : <Artwork src={resolved??initial} alt={title} width={detail?124:44} height={detail?168:56} eager={eager} priority={priority}
       onLoadFailure={!resolved&&initial?()=>setPrimaryFailed(true):undefined} className="h-full w-full object-cover" />}
   </div>;
 }
