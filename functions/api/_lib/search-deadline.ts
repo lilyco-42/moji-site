@@ -18,3 +18,20 @@ export function softDeadline<T>(pending:Promise<T>, ms:number):Promise<{ready:tr
     pending.then(value=>{clearTimeout(timer);resolve({ready:true,value});},error=>{clearTimeout(timer);reject(error);});
   });
 }
+
+// Preserve the first row's ordering and attribution, but fill a missing artwork
+// reference from a later record only when both records identify the same source and work.
+type CatalogRow=[string,string,number,number,string,string];
+export function keepSearchCovers(rows:readonly CatalogRow[]):CatalogRow[]{
+  const out=new Map<string,CatalogRow>();
+  for(const row of rows){
+    const prev=out.get(row[0]);
+    if(!prev)out.set(row[0],row);
+    else if(!prev[4]&&row[4]&&prev[5]===row[5]){
+      const filled:CatalogRow=[...prev];
+      filled[4]=row[4];
+      out.set(row[0],filled);
+    }
+  }
+  return [...out.values()];
+}

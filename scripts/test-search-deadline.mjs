@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
-import {softDeadline,sufficientLocal} from "../functions/api/_lib/search-deadline.ts";
+import {keepSearchCovers,softDeadline,sufficientLocal} from "../functions/api/_lib/search-deadline.ts";
 
+const first=["mw-1","First title",0,0,"","manwa"];
+const wrong=["mw-1","Different provider",0,0,"/different.jpg","kitsu"];
+const owned=["mw-1","Same work",0,0,"/api/md/img/example","manwa"];
+const other=["mw-2","Other",0,0,"image","manwa"];
+const merged=keepSearchCovers([first,wrong,other,owned]);
+assert.deepEqual(merged,[["mw-1","First title",0,0,"/api/md/img/example","manwa"],other]);
+assert.equal(first[4],"","cached input must not mutate");
+assert.deepEqual(keepSearchCovers([owned,first]),[owned]);
 const broad=Array.from({length:12},(_,i)=>[String(i),"Spy title "+i]);
 assert.equal(sufficientLocal(broad,"spy","spy",40),false,"broad with no exact title must preserve upstream recall");
 assert.equal(sufficientLocal([["a","One Piece"]],"海贼王","one piece",40),false,"sparse exact hits must augment");

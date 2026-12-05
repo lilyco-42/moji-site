@@ -622,7 +622,7 @@ function Home({
                   className="row moji-result-row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left"
                 >
                   <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
-                    <Artwork src={item.cover} alt={item.title} width={44} height={56} priority={index === readablePriority} className="h-full w-full object-cover" />
+                    <Artwork src={item.cover} alt={item.title} width={44} height={56} eager={index<5} priority={index === readablePriority} className="h-full w-full object-cover" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] text-ink-100">{item.title}</div>
@@ -637,7 +637,7 @@ function Home({
             </div>
           )}
           {metadataHits.map((entry, index) => (
-            <ResultRow key={entry[0]} entry={entry} onPick={onPick} priority={index === metadataPriority} />
+            <ResultRow key={entry[0]} entry={entry} onPick={onPick} eager={readableMatches.length+index<5} priority={index === metadataPriority} />
           ))}
         </div>
       ) : (
@@ -731,7 +731,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-const ResultRow = memo(function ResultRow({ entry, onPick, priority = false }: { entry: Entry; onPick: (id: string) => void; priority?: boolean }) {
+const ResultRow = memo(function ResultRow({ entry, onPick, priority = false, eager = false }: { entry: Entry; onPick: (id: string) => void; priority?: boolean; eager?: boolean }) {
   const [id, title, year, popularity, cover, source] = entry;
   return (
     <button
@@ -740,7 +740,7 @@ const ResultRow = memo(function ResultRow({ entry, onPick, priority = false }: {
       className="row moji-result-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left"
     >
       <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
-        {cover && <Artwork src={coverUrl(cover)} alt={title} width={44} height={56} priority={priority} className="h-full w-full object-cover" />}
+        <Artwork src={cover ? coverUrl(cover) : null} alt={title} width={44} height={56} eager={eager} priority={priority} className="h-full w-full object-cover" />
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] text-ink-100">{title}</div>
@@ -755,18 +755,18 @@ const ResultRow = memo(function ResultRow({ entry, onPick, priority = false }: {
   );
 });
 
-const Artwork = memo(function Artwork({ src, alt, className, width = 180, height = 240, priority = false }: {
-  src: string | null; alt: string; className?: string; width?: number; height?: number; priority?: boolean;
+const Artwork = memo(function Artwork({ src, alt, className, width = 180, height = 240, priority = false, eager = false }: {
+  src: string | null; alt: string; className?: string; width?: number; height?: number; priority?: boolean; eager?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (!src || src === failedSrc) {
     return (
-      <div className={`flex items-center justify-center text-ink-600 ${className ?? ""}`}>
+      <div className={`flex items-center justify-center text-ink-600 ${className ?? ""}`} title={src ? "封面加载失败" : "来源暂无封面"}>
         <ImageOff size={16} aria-hidden="true" />
       </div>
     );
   }
-  return <img src={src} alt={alt} width={width} height={height} loading={priority ? "eager" : "lazy"}
+  return <img src={src} alt={alt} width={width} height={height} loading={priority || eager ? "eager" : "lazy"}
     fetchPriority={priority ? "high" : undefined} decoding="async" className={className} onError={() => setFailedSrc(src)} />;
 });
 

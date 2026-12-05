@@ -1,4 +1,4 @@
-import { softDeadline, sufficientLocal } from "./_lib/search-deadline";
+import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
@@ -373,13 +373,9 @@ const MAX_FALLBACK_BUCKETS = 3;
 // 「One piece chopp stick」会压过静态目录里的正传「One Piece」。
 // 现在按标题与查询词的贴合度重排，同分保持各路原始顺序。
 const mergeRows = (groups: Row[][], limit: number, query = ""): Row[] => {
-  const seen = new Set<string>();
   const out: { row: Row; order: number; rank: number }[] = [];
   const needle = query.trim().toLowerCase();
-  for (const group of groups) {
-    for (const entry of group) {
-      if (seen.has(entry[0])) continue;
-      seen.add(entry[0]);
+  for (const entry of keepSearchCovers(groups.flat())) {
       const title = entry[1].toLowerCase();
       const rank = !needle
         ? 1
@@ -391,7 +387,6 @@ const mergeRows = (groups: Row[][], limit: number, query = ""): Row[] => {
               ? 2
               : 3;
       out.push({ row: entry, order: out.length, rank });
-    }
   }
   return out
     .sort((a, b) => a.rank - b.rank || a.order - b.order)
@@ -734,10 +729,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       context.header("cache-control", "no-store");
       context.header("x-moji-search-partial", "1");
     }
-        const seen = new Set<string>();
-        const merged = [...full, ...local, ...remote].filter((entry) =>
-          seen.has(entry[0]) ? false : (seen.add(entry[0]), true),
-        );
+        const merged = keepSearchCovers([...full, ...local, ...remote]);
         // 上游搜索是「相关度 + 热度」，正传常被画集/同人挤到后面（搜「灌篮高手」时
         // 「全国大赛篇」排在正传前）。这里按 mwScore 重排一遍，同分保持原顺序。
         // 同分时短的排前面：搜「灌篮高手」正传要压过「…全国大赛篇(全彩版本)」。
@@ -764,7 +756,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     );
     if (items) {
       const mw = await mergeLive(items.map(row));
-      const merged = [...mw, ...items.map(row)];
+      const merged = keepSearchCovers([...mw, ...items.map(row)]);
       return context.json({ items: merged.slice(0, limit), mode: "rpc", backend: "postgres" });
     }
   }
