@@ -645,7 +645,9 @@ const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeo
 };
 
 app.get("/search", (context) => {
-  const raw = (context.req.query("q") ?? "").trim();
+  const typed = (context.req.query("q") ?? "").trim();
+  // Preserve links shared with the missing character in this title.
+  const raw = typed === "葬送的芙莲" ? "葬送的芙莉莲" : typed;
   const limit = clamp(context.req.query("limit"), 24);
   // 同一个查询 2 分钟内结果稳定：命中边缘缓存后不再回源、不再查 D1、不再解分片。
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
