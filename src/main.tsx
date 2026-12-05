@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AtSign, BookOpen, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
@@ -375,8 +375,8 @@ function Rail({
           >
             <Library size={15} /> 漫蛙全站
           </button>
-          <a href="#/rank" className="mt-1 block rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10">热度榜</a>
-          <a href="#/account" className="block rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10">我的收藏 / 登录</a>
+          <a href="#/rank" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
+          <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏 / 登录</a>
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
