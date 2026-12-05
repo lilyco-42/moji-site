@@ -1003,6 +1003,7 @@ function SeriesView({
     };
   }, [id, series, title]);
   const cover =
+    verifiedKitsuCover(id) ??
     series?.cover ??
     (record?.cover ? coverUrl(String(record.cover)) : entry?.[4] ? coverUrl(entry[4]) : null) ??
     md?.cover ??
