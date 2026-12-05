@@ -31,6 +31,9 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
+      - name: Typecheck Pages Functions
+        run: npx --no-install tsc -p tsconfig.functions.json
+
       - name: Build static site
         run: npm run build
 

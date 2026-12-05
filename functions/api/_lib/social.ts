@@ -1,0 +1,85 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getSocialUser } from "./social-auth";
+
+type Env = {Bindings:{DB:D1Database}};
+type TitleLookup = (id:string, request:Request) => Promise<string|null>;
+const now = () => Math.floor(Date.now()/1000);
+const goodId = (id:string) => /^[\p{L}\p{N}_.:-]{1,120}$/u.test(id) && id !== "." && id !== "..";
+const href = (id:string) => "#/series/"+encodeURIComponent(id);
+
+export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"]) => ReturnType<TitleLookup>) {
+  const router = new Hono<Env>();
+  router.use("*", async(c,next)=>{
+    c.header("Cache-Control","no-store");
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      if (c.req.header("origin") !== new URL(c.req.url).origin) return c.json({error:"拒绝跨站请求"},403);
+    }
+    await next();
+  });
+  router.use("*",bodyLimit({maxSize:4096,onError:c=>c.json({error:"内容太长"},413)}));
+  const ensureWork = async(id:string, req:Request, env:Env["Bindings"])=>{
+    if (await env.DB.prepare("SELECT 1 FROM moji_social_works WHERE work_id=?").bind(id).first()) return true;
+    const title=await lookup(id,req,env);
+    if(!title?.trim()) return false;
+    await env.DB.prepare("INSERT OR IGNORE INTO moji_social_works (work_id,title,href) VALUES(?,?,?)")
+      .bind(id,title.trim().slice(0,300),href(id)).run();
+    return true;
+  };
+  router.get("/favorites",async c=>{
+    const user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    const page=Math.min(1000,Math.max(1,Number(c.req.query("page")) || 1));
+    const rows=await c.env.DB.prepare("SELECT w.work_id AS id,w.title,w.href FROM moji_social_reactions r JOIN moji_social_works w ON r.work_id=w.work_id WHERE r.user_id=? AND r.kind='favorite' ORDER BY r.created_at DESC,r.work_id LIMIT 31 OFFSET ?").bind(user.id,(Math.floor(page)-1)*30).all();
+    return c.json({items:rows.results.slice(0,30),hasMore:rows.results.length>30});
+  });
+  router.get("/works/:id",async c=>{
+    const id=c.req.param("id");
+    if(!goodId(id)) return c.json({error:"作品编号无效"},400);
+    const user=await getSocialUser(c);
+    const [counts,comments]=await Promise.all([
+      c.env.DB.prepare("SELECT kind,COUNT(*) AS n,MAX(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS mine FROM moji_social_reactions WHERE work_id=? GROUP BY kind").bind(user?.id??"",id).all<{kind:string;n:number;mine:number}>(),
+      c.env.DB.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.username,c.user_id FROM moji_social_comments c JOIN social_users u ON u.id=c.user_id WHERE c.work_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 40").bind(id).all<{id:string;body:string;createdAt:number;username:string;user_id:string}>(),
+    ]);
+    const like=counts.results.find(r=>r.kind==="like");
+    const favorite=counts.results.find(r=>r.kind==="favorite");
+    return c.json({likes:Number(like?.n??0),liked:!!like?.mine,favorited:!!favorite?.mine,
+      comments:comments.results.map(({id,body,createdAt,username,user_id})=>({id,body,createdAt,username,mine:!!user&&user.id===user_id}))});
+  });
+  router.put("/works/:id/reaction/:kind",async c=>{
+    const id=c.req.param("id"), kind=c.req.param("kind"), user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    if(!goodId(id)||!(kind==="like"||kind==="favorite")) return c.json({error:"操作无效"},400);
+    const body=await c.req.json().catch(()=>null);
+    if(typeof body?.active!=="boolean") return c.json({error:"操作无效"},400);
+    if(body.active) {
+      if(!await ensureWork(id,c.req.raw,c.env)) return c.json({error:"作品不存在"},404);
+      await c.env.DB.prepare("INSERT OR IGNORE INTO moji_social_reactions(user_id,work_id,kind,created_at) VALUES(?,?,?,?)").bind(user.id,id,kind,now()).run();
+    } else {
+      await c.env.DB.prepare("DELETE FROM moji_social_reactions WHERE user_id=? AND work_id=? AND kind=?").bind(user.id,id,kind).run();
+    }
+    return c.json({ok:true,active:body.active});
+  });
+  router.post("/works/:id/comments",async c=>{
+    const id=c.req.param("id"), user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    if(!goodId(id)) return c.json({error:"作品编号无效"},400);
+    const input=await c.req.json().catch(()=>null);
+    const body=typeof input?.body==="string"?input.body.trim():"";
+    if(!body || Array.from(body).length>500 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(body)) return c.json({error:"评论需为 1–500 个字"},400);
+    if(!await ensureWork(id,c.req.raw,c.env)) return c.json({error:"作品不存在"},404);
+    const ts=now(),commentId=crypto.randomUUID();
+    const res=await c.env.DB.prepare("INSERT INTO moji_social_comments (id,user_id,work_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM moji_social_comments WHERE user_id=? AND created_at>=?) < 4").bind(commentId,user.id,id,body,ts,user.id,ts-60).run();
+    if(!res.meta.changes) return c.json({error:"评论发送太快，请稍后再试"},429);
+    return c.json({ok:true,id:commentId},201);
+  });
+  router.delete("/works/:id/comments/:comment",async c=>{
+    const id=c.req.param("id"), comment=c.req.param("comment"), user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    if(!goodId(id)||!/^[a-f0-9-]{36}$/.test(comment)) return c.json({error:"评论无效"},400);
+    const res=await c.env.DB.prepare("DELETE FROM moji_social_comments WHERE id=? AND work_id=? AND user_id=?").bind(comment,id,user.id).run();
+    if(!res.meta.changes) return c.json({error:"评论不存在或不属于你"},404);
+    return c.json({ok:true});
+  });
+  return router;
+}

@@ -1,0 +1,207 @@
+import { Hono, type Context } from "hono";
+
+type AuthEnv = { Bindings: { DB?: D1Database } };
+type SessionContext = {
+  env: { DB?: D1Database };
+  req: { header(name: string): string | undefined };
+};
+type PublicUser = { id: string; username: string };
+type UserRow = PublicUser & { password_hash: string; salt: string };
+
+const COOKIE = "__Host-moji_session";
+const SESSION_AGE = 7 * 24 * 60 * 60;
+const BODY_LIMIT = 2048;
+const HASH_ITERATIONS = 100_000;
+const WINDOW_SECONDS = 15 * 60;
+const encoder = new TextEncoder();
+
+function seconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function hex(data: ArrayBuffer | Uint8Array) {
+  return Array.from(data instanceof Uint8Array ? data : new Uint8Array(data), (n) => n.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(value: string) {
+  const data = new Uint8Array(value.length / 2);
+  for (let i = 0; i < data.length; i++) data[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16);
+  return data;
+}
+
+async function sha256(text: string) {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
+}
+
+async function passwordHash(password: string, salt: string) {
+  // Workers caps a PBKDF2 operation at 100,000 iterations. Use unique random salts.
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: fromHex(salt), iterations: HASH_ITERATIONS }, key, 256,
+  ));
+}
+
+function equalDigest(given: string, stored: string) {
+  if (given.length !== stored.length) return false;
+  let different = 0;
+  for (let i = 0; i < given.length; i++) different |= given.charCodeAt(i) ^ stored.charCodeAt(i);
+  return different === 0;
+}
+
+function sessionToken(c: SessionContext) {
+  const raw = c.req.header("Cookie") ?? "";
+  for (const field of raw.split(";")) {
+    const pair = field.trim();
+    if (!pair.startsWith(COOKIE + "=")) continue;
+    const token = pair.slice(COOKIE.length + 1);
+    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  }
+  return null;
+}
+
+export async function getSocialUser(c: SessionContext): Promise<PublicUser | null> {
+  const token = sessionToken(c);
+  if (!token || !c.env.DB) return null;
+  return c.env.DB.prepare(
+    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",
+  ).bind(await sha256(token), seconds()).first<PublicUser>();
+}
+
+function cookie(token: string, maxAge: number) {
+  return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
+}
+
+async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser) {
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const oldToken = sessionToken(c);
+  const statements = [
+    db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
+      .bind(await sha256(token), user.id, seconds() + SESSION_AGE),
+  ];
+  if (oldToken) statements.push(db.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(oldToken)));
+  await db.batch(statements);
+  c.header("Set-Cookie", cookie(token, SESSION_AGE));
+  return c.json({ ok: true, user });
+}
+
+async function readCredentials(c: Context<AuthEnv>, registering: boolean) {
+  const type = c.req.header("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new Error("请发送 JSON 请求");
+  const reader = c.req.raw.body?.getReader();
+  if (!reader) throw new Error("请输入用户名和密码");
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      length += next.value.length;
+      if (length > BODY_LIMIT) {
+        await reader.cancel().catch(() => {});
+        throw new Error("请求内容过长");
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const buffer = new Uint8Array(length);
+  let pos = 0;
+  for (const chunk of chunks) {
+    buffer.set(chunk, pos);
+    pos += chunk.length;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer));
+  } catch {
+    throw new Error("请求格式不正确");
+  }
+  if (!raw || typeof raw !== "object" || !("username" in raw) || !("password" in raw)
+    || typeof raw.username !== "string" || typeof raw.password !== "string") {
+    throw new Error("请输入用户名和密码");
+  }
+  const username = raw.username.trim().normalize("NFKC").toLowerCase().normalize("NFKC");
+  if (!/^[\p{L}\p{N}_]{3,24}$/u.test(username)) throw new Error("用户名须为 3–24 个字母、数字或下划线");
+  const password = raw.password;
+  if (!password.length || encoder.encode(password).length > 128 || (registering && Array.from(password).length < 12)) {
+    throw new Error("密码须至少 12 个字符，最多 128 字节");
+  }
+  return { username, password };
+}
+
+function validOrigin(c: Context<AuthEnv>) {
+  const origin = c.req.header("Origin");
+  return !!origin && origin === new URL(c.req.url).origin;
+}
+
+async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "register" | "login") {
+  const now = seconds();
+  const ip = (c.req.header("CF-Connecting-IP") ?? "local").slice(0, 64);
+  const bucket = Math.floor(now / WINDOW_SECONDS);
+  const key = await sha256(action + ":" + bucket + ":" + ip);
+  const row = await db.prepare(
+    "INSERT INTO social_auth_limits(bucket_key,expires_at,attempts) VALUES(?,?,1) "
+    + "ON CONFLICT(bucket_key) DO UPDATE SET attempts=attempts+1 WHERE attempts<? RETURNING attempts",
+  ).bind(key, (bucket + 1) * WINDOW_SECONDS, action === "register" ? 8 : 20).first<{ attempts: number }>();
+  // Bound retention without growing every request into a cleanup query.
+  if (crypto.getRandomValues(new Uint8Array(1))[0] < 4) {
+    await db.batch([
+      db.prepare("DELETE FROM social_auth_limits WHERE bucket_key IN (SELECT bucket_key FROM social_auth_limits WHERE expires_at<=? LIMIT 128)").bind(now),
+      db.prepare("DELETE FROM social_sessions WHERE token_hash IN (SELECT token_hash FROM social_sessions WHERE expires_at<=? LIMIT 128)").bind(now),
+    ]);
+  }
+  return !!row;
+}
+
+export function createAuthRoutes() {
+  const auth = new Hono<AuthEnv>();
+  auth.use("*", async (c, next) => {
+    c.header("Cache-Control", "private, no-store");
+    if (!c.env.DB) return c.json({ ok: false, error: "账号服务暂不可用" }, 503);
+    if (c.req.method !== "GET" && !validOrigin(c)) return c.json({ ok: false, error: "仅接受站内操作" }, 403);
+    await next();
+  });
+  auth.onError((_error, c) => c.json({ ok: false, error: "账号服务暂不可用，请稍后重试" }, 503));
+
+  auth.get("/session", async (c) => c.json({ ok: true, user: await getSocialUser(c) }));
+
+  auth.post("/register", async (c) => {
+    let input: Awaited<ReturnType<typeof readCredentials>>;
+    try { input = await readCredentials(c, true); }
+    catch (error) { return c.json({ ok: false, error: (error as Error).message }, 400); }
+    const db = c.env.DB!;
+    if (!await mayAttempt(c, db, "register")) return c.json({ ok: false, error: "注册过于频繁，请稍后再试" }, 429);
+    const user = { id: crypto.randomUUID(), username: input.username };
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const result = await db.prepare(
+      "INSERT INTO social_users(id,username,password_hash,salt,created_at) VALUES(?,?,?,?,?) ON CONFLICT(username) DO NOTHING",
+    ).bind(user.id, user.username, await passwordHash(input.password, salt), salt, seconds()).run();
+    if (!result.meta.changes) return c.json({ ok: false, error: "用户名已被使用" }, 409);
+    return issueSession(c, db, user);
+  });
+
+  auth.post("/login", async (c) => {
+    let input: Awaited<ReturnType<typeof readCredentials>>;
+    try { input = await readCredentials(c, false); }
+    catch (error) { return c.json({ ok: false, error: (error as Error).message }, 400); }
+    const db = c.env.DB!;
+    if (!await mayAttempt(c, db, "login")) return c.json({ ok: false, error: "登录过于频繁，请稍后再试" }, 429);
+    const user = await db.prepare("SELECT id,username,password_hash,salt FROM social_users WHERE username=?")
+      .bind(input.username).first<UserRow>();
+    const hash = await passwordHash(input.password, user?.salt ?? "0".repeat(32));
+    if (!equalDigest(hash, user?.password_hash ?? "0".repeat(64)) || !user) {
+      return c.json({ ok: false, error: "用户名或密码不正确" }, 401);
+    }
+    return issueSession(c, db, { id: user.id, username: user.username });
+  });
+
+  auth.post("/logout", async (c) => {
+    const token = sessionToken(c);
+    if (token) await c.env.DB!.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(token)).run();
+    c.header("Set-Cookie", cookie("", 0));
+    return c.json({ ok: true });
+  });
+
+  return auth;
+}

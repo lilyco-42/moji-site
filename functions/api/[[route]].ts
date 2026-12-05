@@ -1,3 +1,6 @@
+import { createAuthRoutes } from "./_lib/social-auth";
+import { socialRoutes } from "./_lib/social";
+import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
 import { handle } from "hono/cloudflare-pages";
 import { createChallenge, verifySolution } from "altcha-lib";
@@ -2432,5 +2435,14 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
   await caches.default.put(cacheKey, out.clone());
   return out;
 });
+
+app.route("/account", createAuthRoutes());
+app.get("/social/rank", getSocialRank);
+app.route("/social", socialRoutes(async (id, req, env) => {
+  const response = await app.fetch(new Request(new URL("/api/series/" + encodeURIComponent(id), req.url)), env as Bindings);
+  if (!response.ok) return null;
+  const data = await response.json() as { id?: string; title?: string };
+  return data.id === id && typeof data.title === "string" ? data.title : null;
+}));
 
 export const onRequest = handle(app);
