@@ -1,3 +1,4 @@
+import { verifiedKitsuCover } from "../shared/kitsu-cover";
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
@@ -734,7 +735,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 }
 
 function ResultArtwork({id,cover,title,eager,priority}:{id:string;cover:string;title:string;eager:boolean;priority:boolean}){
-  const initial=cover?coverUrl(cover):null;
+  const initial=verifiedKitsuCover(id)??(cover?coverUrl(cover):null);
   const [primaryFailed,setPrimaryFailed]=useState(false);
   const [resolved,setResolved]=useState<string|null>(null);
   const [finding,setFinding]=useState(false);

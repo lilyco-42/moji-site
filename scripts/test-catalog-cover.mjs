@@ -34,3 +34,7 @@ for(const [rating,url,nsfw] of [
 ])assert.equal(kitsuCover("23965",kitsu("23965",rating,url,nsfw)),null);
 assert.equal(kitsuCover("23965",kitsu("14646","R",officialLegacy("23965"))),null);
 console.log("Kitsu cover resolver accepts both official tiny-poster URL forms and rejects unrated unrelated/unsafe/mismatched entries");
+
+const {verifiedKitsuCover,isKitsuCoverUrl}=await import("../shared/kitsu-cover.ts");
+for(const id of [23965,14646,25543,33535,26282,25294,39544,78179])assert.equal(isKitsuCoverUrl(String(id),verifiedKitsuCover("kitsu-"+id)??""),true);
+assert.equal(verifiedKitsuCover("constructor"),undefined);

@@ -1,3 +1,4 @@
+import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
 import { coverIdentifier, kitsuCover, mangaDexCover, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
@@ -1669,6 +1670,8 @@ app.get("/catalog-cover/:id",context=>{
       return context.json({cover:safeManwaCover(normalized)?mwCoverProxy(normalized):null});
     }
     if(key.source==="kitsu"){
+      const known=verifiedKitsuCover("kitsu-"+key.id);
+      if(known)return context.json({cover:known});
       let metadata:Response;
       try{
         metadata=await fetch("https://kitsu.app/api/edge/manga/"+key.id,{
