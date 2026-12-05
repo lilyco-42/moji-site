@@ -1672,15 +1672,17 @@ app.get("/catalog-cover/:id",context=>{
     if(key.source==="kitsu"){
       const known=verifiedKitsuCover("kitsu-"+key.id);
       if(known)return context.json({cover:known});
-      let metadata:Response;
-      try{
-        metadata=await fetch("https://kitsu.app/api/edge/manga/"+key.id,{
-          headers:{Accept:"application/vnd.api+json"},redirect:"error",
-          signal:AbortSignal.timeout(3000),
-        });
-      }catch{return context.json({cover:null},503);}
-      if(!metadata.ok)return context.json({cover:null},metadata.status===404?404:503);
-      return context.json({cover:kitsuCover(key.id,await metadata.json().catch(()=>null))});
+      let absent=false;
+      for(const host of ["https://kitsu.app","https://kitsu.io"]){
+        try{
+          const metadata=await fetch(host+"/api/edge/manga/"+key.id,{
+            headers:{Accept:"application/vnd.api+json"},redirect:"error",signal:AbortSignal.timeout(1800),
+          });
+          if(metadata.ok)return context.json({cover:kitsuCover(key.id,await metadata.json().catch(()=>null))});
+          if(metadata.status===404)absent=true;
+        }catch{}
+      }
+      return context.json({cover:null},absent?404:503);
     }
     let response:Response;
     try{

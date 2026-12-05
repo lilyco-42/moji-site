@@ -1,7 +1,23 @@
-import {isKitsuCoverUrl,kitsuCoverIdentifier} from "../shared/kitsu-cover";
+import {isKitsuCoverUrl,kitsuCover,kitsuCoverIdentifier,verifiedKitsuCover} from "../shared/kitsu-cover";
+import kitsuMirrorIds from "../shared/kitsu-mirror-ids.json";
 
 const eligible=/^(?:mw-[1-9]\d{0,8}|mangadex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 export const canResolveCover=(id:string)=>eligible.test(id)||kitsuCoverIdentifier.test(id);
+const mirror=new Set(kitsuMirrorIds);
+export function knownMirroredKitsuCover(workId:string,proposed:string|null):string|null{
+  const id=kitsuCoverIdentifier.exec(workId)?.[1];
+  const confirmed=verifiedKitsuCover(workId);
+  if(confirmed)return confirmed;
+  if(id&&proposed&&proposed==="https://media.lilyco42.top/covers/kitsu-"+id+".avif"&&!mirror.has(Number(id)))return null;
+  return proposed;
+}
+async function officialKitsu(id:string):Promise<string|null>{
+  try{
+    const r=await fetch("https://kitsu.app/api/edge/manga/"+id,{credentials:"omit",referrerPolicy:"no-referrer",
+      redirect:"error",signal:AbortSignal.timeout(2600)});
+    return r.ok?kitsuCover(id,await r.json()):null;
+  }catch{return null;}
+}
 const remembered=new Map<string,{expires:number;value:Promise<string|null>}>();
 const queue:(()=>void)[]=[];
 let active=0;
@@ -16,7 +32,7 @@ export function resolveSearchCover(id:string):Promise<string|null>{
   const value=new Promise<string|null>(resolve=>{
     queue.push(()=>{
       active++;
-      void fetch("/api/catalog-cover/"+encodeURIComponent(id),{credentials:"omit",signal:AbortSignal.timeout(4500),referrerPolicy:"no-referrer"})
+      const fromEdge=()=>fetch("/api/catalog-cover/"+encodeURIComponent(id),{credentials:"omit",signal:AbortSignal.timeout(4500),referrerPolicy:"no-referrer"})
         .then(async r=>{
           if(!r.ok)return null;
           const j=await r.json() as {cover?:unknown};
@@ -27,8 +43,10 @@ export function resolveSearchCover(id:string):Promise<string|null>{
           return /^\/api\/md\/img\/u_[a-z0-9_-]+={0,2}$/i.test(c) ||
             /^https:\/\/uploads\.mangadex\.org\/covers\/[a-f0-9-]{36}\/[a-z0-9_-]+\.(?:jpe?g|png|webp|avif)\.256\.jpg$/i.test(c) ? c:null;
         })
-        .catch(()=>null)
-        .then(resolve)
+        .catch(()=>null);
+      const kitsuId=kitsuCoverIdentifier.exec(id)?.[1];
+      const work=kitsuId?officialKitsu(kitsuId).then(value=>value??fromEdge()):fromEdge();
+      void work.then(resolve)
         .finally(()=>{active--;pump();});
     });
     pump();

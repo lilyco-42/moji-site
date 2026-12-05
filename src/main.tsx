@@ -1,4 +1,3 @@
-import { verifiedKitsuCover } from "../shared/kitsu-cover";
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
@@ -9,7 +8,7 @@ import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
-import { canResolveCover, resolveSearchCover } from "./search-covers";
+import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover } from "./search-covers";
 import "./style.css";
 
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
@@ -734,8 +733,8 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-function ResultArtwork({id,cover,title,eager,priority}:{id:string;cover:string;title:string;eager:boolean;priority:boolean}){
-  const initial=verifiedKitsuCover(id)??(cover?coverUrl(cover):null);
+function ResultArtwork({id,cover,title,eager,priority,detail=false}:{id:string;cover:string;title:string;eager:boolean;priority:boolean;detail?:boolean}){
+  const initial=knownMirroredKitsuCover(id,cover?coverUrl(cover):null);
   const [primaryFailed,setPrimaryFailed]=useState(false);
   const [resolved,setResolved]=useState<string|null>(null);
   const [finding,setFinding]=useState(false);
@@ -754,10 +753,10 @@ function ResultArtwork({id,cover,title,eager,priority}:{id:string;cover:string;t
     observer.observe(box.current);
     return ()=>{live=false;observer.disconnect();};
   },[id,initial,primaryFailed,eager]);
-  return <div ref={box} className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
+  return <div ref={box} className={(detail?"h-[168px] w-[124px] rounded-xl":"h-14 w-11 rounded-md")+" shrink-0 overflow-hidden bg-ink-750"}>
     {finding ? <span className="grid h-full w-full place-items-center text-ink-500" title="正在补查封面">
       <Loader2 className="animate-spin" size={14} aria-hidden="true" />
-    </span> : <Artwork src={resolved??initial} alt={title} width={44} height={56} eager={eager} priority={priority}
+    </span> : <Artwork src={resolved??initial} alt={title} width={detail?124:44} height={detail?168:56} eager={eager} priority={priority}
       onLoadFailure={!resolved&&initial?()=>setPrimaryFailed(true):undefined} className="h-full w-full object-cover" />}
   </div>;
 }
@@ -1003,7 +1002,6 @@ function SeriesView({
     };
   }, [id, series, title]);
   const cover =
-    verifiedKitsuCover(id) ??
     series?.cover ??
     (record?.cover ? coverUrl(String(record.cover)) : entry?.[4] ? coverUrl(entry[4]) : null) ??
     md?.cover ??
@@ -1034,9 +1032,7 @@ function SeriesView({
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
       <div className="flex gap-5">
-        <div className="h-[168px] w-[124px] shrink-0 overflow-hidden rounded-xl bg-ink-750">
-          <Artwork src={cover} alt={title} width={124} height={168} priority className="h-full w-full object-cover" />
-        </div>
+        <ResultArtwork key={id+"|"+cover} id={id} cover={cover??""} title={title} eager priority detail />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold leading-snug text-ink-100">{title}</h1>
           <div className="mt-1.5 text-xs text-ink-400">
