@@ -1714,7 +1714,7 @@ app.get("/catalog-cover-image/:id",async context=>{
   const {cover}=await metadata.json() as {cover:string|null};
   if(!cover)return context.body(null,404);
   try{
-    const response=await fetch(cover,{redirect:"error",headers:{Accept:"image/jpeg,image/webp,image/png"},
+    const response=await fetch(cover,{redirect:"error",headers:{Accept:"image/jpeg,image/webp,image/png","User-Agent":"moji-site/1.0 (manga catalog reader)"},
       signal:AbortSignal.timeout(3500)});
     const mime=(response.headers.get("content-type")??"").split(";")[0].trim().toLowerCase();
     if(!response.ok||!["image/jpeg","image/png","image/webp","image/avif"].includes(mime))return context.body(null,502,{"X-Moji-Cover-Stage":"image"});
