@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -7,14 +7,15 @@ import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
-import { RequestView } from "./Request";
-import { InboxView } from "./Inbox";
-import { AliasesView } from "./Aliases";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
-import { HotRank } from "./HotRank";
-import { AdminUsers } from "./AdminUsers";
-import { Recommendations } from "./Recommendations";
 import "./style.css";
+
+const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
+const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
+const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
+const AdminUsers=lazy(()=>import("./AdminUsers").then(x=>({default:x.AdminUsers})));
+const Recommendations=lazy(()=>import("./Recommendations").then(x=>({default:x.Recommendations})));
+const HotRank=lazy(()=>import("./HotRank").then(x=>({default:x.HotRank})));
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
 
@@ -58,10 +59,14 @@ const navigate = (path: string) => {
   window.location.hash = path;
 };
 
+const emptyReadable: Readable = {generated_at:"", pages:0, series:[]};
+
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
   const [readable, setReadable] = useState<Readable | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [catalogError,setCatalogError]=useState(false);
+  const [catalogRetry,setCatalogRetry]=useState(0);
+  const [requestedRailCatalog,setRequestedRailCatalog]=useState(false);
   const [query, setQuery] = useState(() => {
     const initial = parseRoute(window.location.hash);
     return initial.view === "search" ? initial.term : "";
@@ -70,6 +75,10 @@ export function App() {
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
   const account = useSocialAccount();
+  const readingRoute=route.view==="series"||route.view==="read";
+  const shouldLoadReadable=readingRoute||route.view==="home"||route.view==="search"||requestedRailCatalog;
+  const isHome=route.view==="home";
+  const requestCatalog=()=>{setRequestedRailCatalog(true);setCatalogError(false);setCatalogRetry(n=>n+1);};
 
   useEffect(() => {
     const onHash = () => {
@@ -100,11 +109,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!shouldLoadReadable || readable) return;
     let alive = true;
     loadReadable()
-      .then((next) => alive && setReadable(next))
-      .catch(() => alive && setError("数据加载失败，请刷新页面重试。"));
-    // 热门榜优先走 /api/trending；D1 配额耗尽时退回静态 /search/hot.json（排除可读作品的真实热度前 200）。
+      .then(next=>{ if(alive) {setReadable(next);setCatalogError(false);} })
+      .catch(()=>{ if(alive)setCatalogError(true); });
+    return () => { alive = false; };
+  }, [shouldLoadReadable, readable, catalogRetry]);
+
+  useEffect(() => {
+    if (!isHome) return;
+    let alive = true;
     trending(12).then((items) => {
       if (!alive) return;
       if (items) {
@@ -116,10 +131,8 @@ export function App() {
         .then((all) => alive && setHot(all.slice(0, 12)))
         .catch(() => undefined);
     });
-    return () => {
-      alive = false;
-    };
-  }, []);
+    return () => { alive = false; };
+  }, [isHome]);
 
   // 搜索词进 URL（#/search/<词>），刷新、分享、后退都能还原结果。
   const [term, setTerm] = useState(() => {
@@ -181,15 +194,14 @@ export function App() {
 
   const onPick = useCallback((id: string) => navigate(`/series/${encodeURIComponent(id)}`), []);
 
-  if (error) {
-    return <div className="flex h-full items-center justify-center text-sm text-ink-400">{error}</div>;
-  }
-
-  if (!readable) {
+  if (readingRoute && !readable) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-ink-400">
-        <Loader2 className="animate-spin" size={20} />
-        正在载入墨页…
+        {catalogError ? <>
+          <span role="alert">作品目录暂时加载失败。</span>
+          <button type="button" className="row rounded-lg border border-white/10 px-3 py-2" onClick={requestCatalog}>重试</button>
+          <a className="underline" href="#/">回首页</a>
+        </> : <><Loader2 className="animate-spin" size={20} /><span role="status">正在载入作品…</span></>}
       </div>
     );
   }
@@ -223,6 +235,9 @@ export function App() {
       <Rail
         open={railOpen}
         readable={readable}
+        catalogLoading={shouldLoadReadable && !readable && !catalogError}
+        catalogError={catalogError}
+        onLoadCatalog={requestCatalog}
         onClose={() => setRailOpen(false)}
         onHome={() => {
           navigate("/");
@@ -251,6 +266,7 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
+          <Suspense fallback={<div className="px-4 py-6 text-sm text-ink-400" role="status">正在加载页面…</div>}>
           {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
@@ -274,7 +290,7 @@ export function App() {
             />
           ) : (
             <Home
-              readable={readable}
+              readable={readable ?? emptyReadable}
               query={query}
               onQuery={setQuery}
               onSubmit={submitSearch}
@@ -284,6 +300,7 @@ export function App() {
               onPick={onPick}
             />
           )}
+          </Suspense>
         </main>
       </div>
     </div>
@@ -293,6 +310,9 @@ export function App() {
 function Rail({
   open,
   readable,
+  catalogLoading,
+  catalogError,
+  onLoadCatalog,
   onClose,
   onHome,
   onWish,
@@ -302,7 +322,10 @@ function Rail({
   onPick,
 }: {
   open: boolean;
-  readable: Readable;
+  readable: Readable | null;
+  catalogLoading: boolean;
+  catalogError: boolean;
+  onLoadCatalog: () => void;
   onClose: () => void;
   onHome: () => void;
   onWish: () => void;
@@ -313,12 +336,13 @@ function Rail({
 }) {
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLowerCase();
+  const all = readable?.series ?? [];
   const shown = needle
-    ? readable.series.filter((series) => {
+    ? all.filter((series) => {
         const author = (series as { author?: string }).author ?? "";
         return series.title.toLowerCase().includes(needle) || author.toLowerCase().includes(needle);
       })
-    : readable.series;
+    : all;
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onClose} aria-hidden />}
@@ -388,7 +412,13 @@ function Rail({
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读精读</div>
-          <div className="mb-1 px-1">
+          {!readable && <div className="px-1 py-2">
+            <button type="button" className="row w-full rounded-lg px-2 py-2 text-left text-[12px] text-ink-300 disabled:opacity-50"
+              disabled={catalogLoading} onClick={onLoadCatalog}>
+              {catalogLoading ? "正在加载目录…" : catalogError ? "重试加载可读目录" : "展开可读目录"}
+            </button>
+          </div>}
+          {readable && <div className="mb-1 px-1">
             <div className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1.5 focus-within:bg-white/10">
               <Search size={13} className="shrink-0 text-ink-400" />
               <input
@@ -410,8 +440,8 @@ function Rail({
                 </button>
               ) : null}
             </div>
-          </div>
-          {shown.length === 0 ? <div className="px-2 py-2 text-[12px] text-ink-400">没有匹配的作品</div> : null}
+          </div>}
+          {readable && shown.length === 0 ? <div className="px-2 py-2 text-[12px] text-ink-400">没有匹配的作品</div> : null}
           {shown.map((series) => (
             <button
               key={series.id}
@@ -426,7 +456,7 @@ function Rail({
         </div>
 
         <div className="border-t border-white/5 px-3 py-3 text-[11px] leading-relaxed text-ink-400">
-          已索引十万部作品 · {readable.series.length} 部可读扫描
+          已索引十万部作品{readable ? " · "+readable.series.length+" 部可读扫描" : ""}
           {needle ? "（筛出 " + shown.length + " 部）" : null}
         </div>
       </aside>

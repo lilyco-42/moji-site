@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { mdChapter, mdLangLabel } from "./data";
 import type { MdChapterPages } from "./data";
+import { allowReaderPrefetch, pageNearLine } from "./Reader";
 
 type Props = {
   seriesId: string;
@@ -49,7 +50,8 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
   // 单页失败要单独兜住：上游偶发漏传一张图（漫蛙 125300 那本就整章 404），
   // 不能因此让整话空白，也不能反复请求同一张坏图。
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
-  const [retryTick, setRetryTick] = useState(0);
+  const [retries, setRetries] = useState<Record<string, number>>({});
+  const [seen, setSeen] = useState(0);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const reported = useRef(0);
 
@@ -58,6 +60,9 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     setData(null);
     setError(null);
     setLoaded(0);
+    setSeen(0);
+    setFailed(new Set());
+    setRetries({});
     reported.current = 0;
     mdChapter(chapterId)
       .then((next) => {
@@ -74,61 +79,68 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     };
   }, [chapterId]);
 
-  // 恢复上次读到的页
-  useEffect(() => {
-    if (!data) return;
+  const target = useMemo(() => {
     const saved = loadMdResume(seriesId);
-    if (!saved || saved.chapter !== chapterId) return;
-    const target = Math.min(saved.page, data.pages.length - 1);
-    requestAnimationFrame(() => pageRefs.current[target]?.scrollIntoView({ block: "start" }));
+    return data && saved?.chapter === chapterId
+      ? Math.max(0, Math.min(Math.trunc(saved.page), data.pages.length - 1))
+      : 0;
   }, [data, chapterId, seriesId]);
 
-  // 记录读到第几页（按视口最上方那一页）
+  // 恢复到已读页，该页本身也是首个高优先级请求。
   useEffect(() => {
     if (!data) return;
+    const frame = requestAnimationFrame(() => {
+      if (target) pageRefs.current[target]?.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+      reported.current = target;
+      setSeen(target);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [data, target]);
+
+  useEffect(() => {
+    if (!data) return;
+    let frame = 0;
     const onScroll = () => {
-      let current = 0;
-      for (let i = 0; i < pageRefs.current.length; i += 1) {
-        const node = pageRefs.current[i];
-        if (!node) continue;
-        if (node.getBoundingClientRect().top <= 80) current = i;
-        else break;
-      }
-      if (current === reported.current) return;
-      reported.current = current;
-      saveMdResume(seriesId, chapterId, current);
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const current = pageNearLine(pageRefs.current, 80, data.pages.length);
+        if (current === reported.current) return;
+        reported.current = current;
+        setSeen(current);
+        saveMdResume(seriesId, chapterId, current);
+      });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [data, chapterId, seriesId]);
 
-  // 预取下一话：读者翻到话尾才点「下一话」时，页图列表要回源 + 解密，
-  // 冷缓存下要 2–4 s。这里提前把下一话的页列表和前三张图拉进浏览器缓存，
-  // 点击时基本是瞬开。只在页面空闲时做，不抢当前话的带宽。
+  // Do not let a cold next-chapter request compete with the current image.
+  const nearEnd = Boolean(data && loaded && seen >= Math.max(0, data.pages.length - 3));
   useEffect(() => {
-    if (!data?.next) return;
+    if (!data?.next || !nearEnd || !allowReaderPrefetch()) return;
     const nextId = data.next;
-    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
-    const run = () => {
-      mdChapter(nextId)
-        .then((next) => {
-          if (!next) return;
-          next.pages.slice(0, 3).forEach((src) => {
-            const img = new Image();
-            img.decoding = "async";
-            img.src = src;
-          });
-        })
-        .catch(() => undefined);
-    };
-    if (idle) idle(run);
-    else window.setTimeout(run, 1200);
-  }, [data?.next]);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void mdChapter(nextId).then((next) => {
+        if (!active || !next?.pages[0]) return;
+        const img = new Image();
+        img.fetchPriority = "low";
+        img.decoding = "async";
+        img.src = next.pages[0];
+      }).catch(() => undefined);
+    }, 500);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [data?.next, nearEnd]);
 
-  const pageSrc = useCallback(
-    (src: string) => (retryTick > 0 && failed.has(src) ? `${src}${src.includes("?") ? "&" : "?"}r=${retryTick}` : src),
-    [failed, retryTick],
-  );
+  const pageSrc = useCallback((src: string) => {
+    const retry = Object.hasOwn(retries, src) ? retries[src] : 0;
+    return retry ? `${src}${src.includes("?") ? "&" : "?"}r=${retry}` : src;
+  }, [retries]);
 
   const retryPage = useCallback((src: string) => {
     setFailed((prev) => {
@@ -136,7 +148,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       next.delete(src);
       return next;
     });
-    setRetryTick((tick) => tick + 1);
+    setRetries((prev) => ({ ...prev, [src]: (Object.hasOwn(prev, src) ? prev[src] : 0) + 1 }));
   }, []);
 
   const jump = useCallback(
@@ -259,7 +271,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
                 pageRefs.current[index] = node;
               }}
               className="relative bg-ink-900"
-              style={{ containIntrinsicSize: "auto min(1400px, 140vw)", contentVisibility: "auto" }}
+              style={{ containIntrinsicSize: "auto min(1400px, 140vw)", contentVisibility: "auto", scrollMarginTop: "48px" }}
             >
               {failed.has(src) ? (
                 <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 border-y border-white/10 bg-ink-900 px-6 py-10 text-center">
@@ -278,7 +290,8 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
                 <img
                   src={pageSrc(src)}
                   alt={`第 ${index + 1} 页`}
-                  loading={index < 3 ? "eager" : "lazy"}
+                  loading={index === target ? "eager" : "lazy"}
+                  fetchPriority={index === target ? "high" : "auto"}
                   decoding="async"
                   onLoad={() => setLoaded((count) => count + 1)}
                   onError={() => setFailed((prev) => new Set(prev).add(src))}

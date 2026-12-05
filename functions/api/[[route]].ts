@@ -2404,7 +2404,7 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
             "access-control-allow-origin": "*",
           },
         });
-        await caches.default.put(cacheKey, out.clone());
+        context.executionCtx.waitUntil(caches.default.put(cacheKey, out.clone()).catch(() => {}));
         return out;
       }
       return context.json({ error: "upstream " + (lastStatus || 502) }, 502);
@@ -2421,7 +2421,7 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
         "access-control-allow-origin": "*",
       },
     });
-    await caches.default.put(cacheKey, out.clone());
+    context.executionCtx.waitUntil(caches.default.put(cacheKey, out.clone()).catch(() => {}));
     return out;
   }
   if (!file) return context.json({ error: "bad request" }, 400);
@@ -2442,7 +2442,7 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
       "access-control-allow-origin": "*",
     },
   });
-  await caches.default.put(cacheKey, out.clone());
+  context.executionCtx.waitUntil(caches.default.put(cacheKey, out.clone()).catch(() => {}));
   return out;
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReadableSeries } from "./data";
 
@@ -47,6 +47,29 @@ const saveResume = (seriesId: string, chapter: string, page: number) => {
   }
 };
 
+// Page wrappers are laid out in document order; avoid inspecting every previous
+// page on each scroll frame in hundred-page chapters.
+export function pageNearLine(pages: readonly (HTMLDivElement | null)[], line: number, count = pages.length): number {
+  let low = 0;
+  let high = count - 1;
+  let page = 0;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const node = pages[middle];
+    if (!node || node.getBoundingClientRect().top > line) high = middle - 1;
+    else {
+      page = middle;
+      low = middle + 1;
+    }
+  }
+  return page;
+}
+
+export function allowReaderPrefetch(): boolean {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return !connection?.saveData && !/(^|-)2g$/.test(connection?.effectiveType ?? "");
+}
+
 export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   const index = Math.max(0, series.chapters.findIndex((chapter) => chapter.id === chapterId));
   const chapter = series.chapters[index]!;
@@ -54,13 +77,20 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   const [seen, setSeen] = useState(0);
   const [restored, setRestored] = useState(false);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const reported = useRef(-1);
+  const target = useMemo(() => {
+    const saved = loadResume(series.id);
+    return saved?.chapter === chapter.id
+      ? Math.max(0, Math.min(Math.trunc(saved.page), chapter.pages.length - 1))
+      : 0;
+  }, [chapter.id, chapter.pages.length, series.id]);
 
   // 换卷：先把该卷上次读到的页滚进视口，再开始记录新进度。
   useEffect(() => {
     setProgress(0);
     setRestored(false);
-    const saved = loadResume(series.id);
-    const target = saved && saved.chapter === chapter.id ? Math.min(saved.page, chapter.pages.length - 1) : 0;
+    reported.current = -1;
+    let frame = 0;
     const scrollToPage = () => {
       const node = pageRefs.current[target];
       if (node) node.scrollIntoView({ block: "start", behavior: "auto" });
@@ -81,14 +111,14 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
         } else {
           stable += 1;
         }
-        if (stable < 20) window.requestAnimationFrame(align);
+        if (stable < 20) frame = window.requestAnimationFrame(align);
       };
-      window.requestAnimationFrame(align);
+      frame = window.requestAnimationFrame(align);
     };
     // 首图还没解码时页面高度不准，用 requestAnimationFrame 等一帧再定位。
-    const raf = window.requestAnimationFrame(() => window.requestAnimationFrame(scrollToPage));
-    return () => window.cancelAnimationFrame(raf);
-  }, [chapter.id, chapter.pages.length, series.id]);
+    frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(scrollToPage); });
+    return () => window.cancelAnimationFrame(frame);
+  }, [chapter.id, series.id, target]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -106,13 +136,9 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
     const pick = () => {
       frame = 0;
       const line = window.innerHeight / 3;
-      let current = 0;
-      for (let cursor = 0; cursor < pageRefs.current.length; cursor += 1) {
-        const node = pageRefs.current[cursor];
-        if (!node) continue;
-        if (node.getBoundingClientRect().top <= line) current = cursor;
-        else break;
-      }
+      const current = pageNearLine(pageRefs.current, line, chapter.pages.length);
+      if (current === reported.current) return;
+      reported.current = current;
       setSeen(current);
       saveResume(series.id, chapter.id, current);
     };
@@ -125,15 +151,22 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
       window.removeEventListener("scroll", onScroll);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [chapter.id, restored, series.id]);
+  }, [chapter.id, chapter.pages.length, restored, series.id]);
 
-  // 预取下一卷首图：读者读到底部按方向键时，新卷第一页已经在缓存里。
+  // Only warm one next-chapter image once the reader is near the end.
   const nextFirst = series.chapters[index + 1]?.pages[0];
+  const [readyChapter, setReadyChapter] = useState<string | null>(null);
+  const nearEnd = restored && readyChapter === chapter.id && seen >= Math.max(0, chapter.pages.length - 3);
   useEffect(() => {
-    if (!nextFirst) return;
-    const image = new Image();
-    image.src = nextFirst;
-  }, [nextFirst]);
+    if (!nextFirst || !nearEnd || !allowReaderPrefetch()) return;
+    const timer = window.setTimeout(() => {
+      const image = new Image();
+      image.fetchPriority = "low";
+      image.decoding = "async";
+      image.src = nextFirst;
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [nearEnd, nextFirst]);
 
   const previous = series.chapters[index - 1];
   const next = series.chapters[index + 1];
@@ -210,7 +243,9 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
               <img
                 src={page}
                 alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
-                loading={position < 3 ? "eager" : "lazy"}
+                loading={position === target ? "eager" : "lazy"}
+                fetchPriority={position === target ? "high" : "auto"}
+                onLoad={position === target ? () => setReadyChapter(chapter.id) : undefined}
                 decoding="async"
                 className="mx-auto block w-full rounded-xl bg-ink-850"
               />
