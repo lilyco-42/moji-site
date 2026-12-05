@@ -30,18 +30,23 @@ curl -X PUT -H "Authorization: Bearer $TOK" -H 'content-type: image/avif' \
 `.github/workflows/deploy.yml`：
 
 1. `build` job：`npm ci` → `npm run build` → 打印 dist 体积/文件数 → `upload-artifact`（保留 7 天）。
-2. `deploy` job：仅当仓库 secrets 里有 `CLOUDFLARE_API_TOKEN` 时运行，用 `cloudflare/wrangler-action@v3`
-   执行 `pages deploy dist --project-name=moji --branch=main`。
+2. `deploy` job：仅当仓库 secrets 里有 `CLOUDFLARE_API_TOKEN` 时运行，**用仓库自带的 wrangler 4**
+   执行 `npx --no-install wrangler pages deploy dist --project-name=moji --branch=main`。
 
-配 token 的办法（只需一次）：Cloudflare 控制台 → My Profile → API Tokens → Create Token，
-权限给 `Account · Cloudflare Pages · Edit` + `Account · Account Settings · Read`，然后
+> 为什么不用 `cloudflare/wrangler-action@v3`：它会在 runner 上 `npm i wrangler@3.90.0`，
+> 而 wrangler 3 的 `peerOptional @cloudflare/workers-types@^4` 与本项目的 `^5.20261202.1` 冲突，
+> 直接 `ERESOLVE` 失败。改成 `npm ci` + `npx --no-install` 就没有这层临时安装。
+
+token 已在 2026-12-05 配好（`gh secret list -R lilyco-42/moji-site` 可见两个 secret）。
+重新创建的话：Cloudflare 控制台 → My Profile → API Tokens → Create Token，权限给
+`Account · Cloudflare Pages · Edit` + `Account · Account Metadata · Read`，然后
 
 ```bash
 gh secret set CLOUDFLARE_API_TOKEN -R lilyco-42/moji-site
 gh secret set CLOUDFLARE_ACCOUNT_ID -R lilyco-42/moji-site --body b34633d3c44c7b0d09ee26336a45ecd4
 ```
 
-在 token 配好之前，用本机登录态发布 Actions 产物：
+也可以不经 Actions，用本机登录态直接发布 Actions 产物：
 
 ```bash
 scripts/deploy-from-actions.sh          # 取最近一次成功的 build run
