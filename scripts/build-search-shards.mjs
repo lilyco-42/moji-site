@@ -56,9 +56,20 @@ const wordDir = join(out, "words");
 mkdirSync(wordDir, { recursive: true });
 for (const file of readdirSync(out)) {
   if (file === "words") continue;
-  rmSync(join(out, file), { force: true });
+  rmSync(join(out, file), { force: true, recursive: true });
 }
 for (const file of readdirSync(wordDir)) rmSync(join(wordDir, file), { force: true });
+
+const idDir = join(out, "work-ids");
+mkdirSync(idDir, { recursive: true });
+const byId = Array.from({ length: 256 }, () => []);
+for (const [id, title] of source.items) {
+  if (typeof id !== "string" || typeof title !== "string" || !title) continue;
+  let key = 0;
+  for (let i = 0; i < id.length; i++) key = (Math.imul(key, 31) + id.charCodeAt(i)) & 255;
+  byId[key].push([id, title]);
+}
+byId.forEach((rows, key) => writeFileSync(join(idDir, key + ".json"), JSON.stringify(rows)));
 
 const bucketOf = (title) => {
   const text = (title ?? "").trimStart();

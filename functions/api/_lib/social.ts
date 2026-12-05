@@ -22,7 +22,7 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     if (await env.DB.prepare("SELECT 1 FROM moji_social_works WHERE work_id=?").bind(id).first()) return true;
     const title=await lookup(id,req,env);
     if(!title?.trim()) return false;
-    await env.DB.prepare("INSERT OR IGNORE INTO moji_social_works (work_id,title,href) VALUES(?,?,?)")
+    await env.DB.prepare("INSERT INTO moji_social_works (work_id,title,href) VALUES(?,?,?) ON CONFLICT(work_id) DO NOTHING")
       .bind(id,title.trim().slice(0,300),href(id)).run();
     return true;
   };
@@ -39,12 +39,12 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     const user=await getSocialUser(c);
     const [counts,comments]=await Promise.all([
       c.env.DB.prepare("SELECT kind,COUNT(*) AS n,MAX(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS mine FROM moji_social_reactions WHERE work_id=? GROUP BY kind").bind(user?.id??"",id).all<{kind:string;n:number;mine:number}>(),
-      c.env.DB.prepare("SELECT c.id,c.body,c.created_at AS createdAt,u.username,c.user_id FROM moji_social_comments c JOIN social_users u ON u.id=c.user_id WHERE c.work_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 40").bind(id).all<{id:string;body:string;createdAt:number;username:string;user_id:string}>(),
+      c.env.DB.prepare("SELECT c.id,c.body,c.created_at,u.username,c.user_id FROM moji_social_comments c JOIN social_users u ON u.id=c.user_id WHERE c.work_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 40").bind(id).all<{id:string;body:string;created_at:number;username:string;user_id:string}>(),
     ]);
     const like=counts.results.find(r=>r.kind==="like");
     const favorite=counts.results.find(r=>r.kind==="favorite");
     return c.json({likes:Number(like?.n??0),liked:!!like?.mine,favorited:!!favorite?.mine,
-      comments:comments.results.map(({id,body,createdAt,username,user_id})=>({id,body,createdAt,username,mine:!!user&&user.id===user_id}))});
+      comments:comments.results.map(({id,body,created_at,username,user_id})=>({id,body,createdAt:Number(created_at),username,mine:!!user&&user.id===user_id}))});
   });
   router.put("/works/:id/reaction/:kind",async c=>{
     const id=c.req.param("id"), kind=c.req.param("kind"), user=await getSocialUser(c);
@@ -54,7 +54,7 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     if(typeof body?.active!=="boolean") return c.json({error:"操作无效"},400);
     if(body.active) {
       if(!await ensureWork(id,c.req.raw,c.env)) return c.json({error:"作品不存在"},404);
-      await c.env.DB.prepare("INSERT OR IGNORE INTO moji_social_reactions(user_id,work_id,kind,created_at) VALUES(?,?,?,?)").bind(user.id,id,kind,now()).run();
+      await c.env.DB.prepare("INSERT INTO moji_social_reactions(user_id,work_id,kind,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,work_id,kind) DO NOTHING").bind(user.id,id,kind,now()).run();
     } else {
       await c.env.DB.prepare("DELETE FROM moji_social_reactions WHERE user_id=? AND work_id=? AND kind=?").bind(user.id,id,kind).run();
     }

@@ -14,4 +14,14 @@ npm run build
 npx --no-install wrangler d1 migrations apply DB --local
 npx --no-install wrangler pages dev dist
 ```
-正式站必须先用 Wrangler 对 `moji-catalog` 应用这两条新增迁移，再合入触发 Pages 发布。免费 D1 账户如果触发 code 7500，先等额度恢复，不要把这版部署到未迁移的库。无论本地还是线上都不通过新接口读取其他用户的收藏；公开评论有发帖频率限制。
+如果沿用 D1，正式站必须先用 Wrangler 对 `moji-catalog` 应用这两条新增迁移，再合入触发 Pages 发布。免费 D1 账户如果触发 code 7500，先等额度恢复，不要把这版部署到未迁移的库。无论本地还是线上都不通过新接口读取其他用户的收藏；公开评论有发帖频率限制。
+
+## Supabase 免费库：只切社区数据
+
+账号、会话、互动和榜单可用独立 PostgreSQL；Cloudflare Pages、漫画目录和媒体配置不变。作品标题优先读取构建生成的静态 ID 分片，所以目录的 D1 免费额度用完也能对已收录作品互动。配置了 PostgreSQL 后，断连会对社区返回错误，不会偷偷回落到另一个账户库。未配置时仍保留 D1 本机预览。
+
+1. 在目标 Supabase 免费项目的 SQL Editor 应用 `supabase/migrations/0003_moji_social.sql`，它只创建私有 `moji_social` schema 和专用 `moji_social_app` 角色，不改现有目录表。为此角色设独立密码，不复用管理员账号。不要把 schema 加进 Data API 暴露列表。
+2. 从项目的 **Connect → Transaction pooler** 取连接参数，用专用角色登录（共享池常见用户名形如 `moji_social_app.PROJECT_REF`）。Postgres.js 已禁用 prepared statements，要求有效 TLS 证书。只在服务端通过 Wrangler 把连接串保存为 Pages 密钥 `MOJI_SOCIAL_DATABASE_URL`，不要提交 git 或放前端。不要在生产设置 `MOJI_SOCIAL_DB_LOCAL_DEV`。
+3. 先发布到预览分支，检查 `/api/social/health` 返回 `{"ok":true,"backend":"postgres"}`，用测试账号试注册、收藏和榜单，再切正式。现有本机预览数据不迁移。
+
+已用本机真实 PostgreSQL 16 + Wrangler Pages/workerd 实测：注册、会话、重复点赞去重、收藏、评论与日/周/年排行、退出均通过。测试的目录 D1 未灌数据；作品通过自动生成的静态索引找到。托管 Supabase 的连通性须在目标项目配置后单独验收。

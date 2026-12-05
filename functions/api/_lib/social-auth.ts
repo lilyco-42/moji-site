@@ -142,7 +142,7 @@ async function mayAttempt(c: Context<AuthEnv>, db: D1Database, action: "register
   const key = await sha256(action + ":" + bucket + ":" + ip);
   const row = await db.prepare(
     "INSERT INTO social_auth_limits(bucket_key,expires_at,attempts) VALUES(?,?,1) "
-    + "ON CONFLICT(bucket_key) DO UPDATE SET attempts=attempts+1 WHERE attempts<? RETURNING attempts",
+    + "ON CONFLICT(bucket_key) DO UPDATE SET attempts=social_auth_limits.attempts+1 WHERE social_auth_limits.attempts<? RETURNING attempts",
   ).bind(key, (bucket + 1) * WINDOW_SECONDS, action === "register" ? 8 : 20).first<{ attempts: number }>();
   // Bound retention without growing every request into a cleanup query.
   if (crypto.getRandomValues(new Uint8Array(1))[0] < 4) {

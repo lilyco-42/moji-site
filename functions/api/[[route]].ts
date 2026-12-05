@@ -1,3 +1,5 @@
+import { openSocialPostgres } from "./_lib/social-postgres";
+import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
@@ -37,6 +39,9 @@ type Bindings = {
   // 配了就优先走 Postgres，D1 只作为兜底；两个都没配也不会启动失败。
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
+  MOJI_SOCIAL_DATABASE_URL?: string;
+  MOJI_SOCIAL_DB_LOCAL_DEV?: string;
+  MOJI_CATALOG_DB?: D1Database;
 };
 // 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
 // Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
@@ -2436,10 +2441,41 @@ app.get("/md/img/:chapterId/:file?", async (context) => {
   return out;
 });
 
+const communityDb: MiddlewareHandler<{ Bindings: Bindings }> = async (c,next) => {
+  const url = c.env.MOJI_SOCIAL_DATABASE_URL;
+  if (!url) { await next(); return; }
+  let pg: ReturnType<typeof openSocialPostgres>;
+  try { pg = openSocialPostgres(url, c.env.MOJI_SOCIAL_DB_LOCAL_DEV === "1"); }
+  catch { return c.json({error:"社区数据库暂不可用"},503); }
+  c.env = { ...c.env, MOJI_CATALOG_DB: c.env.DB, DB: pg.db };
+  try { await next(); }
+  finally { await pg.close().catch(() => undefined); }
+};
+app.use("/account/*", communityDb);
+app.use("/social/*", communityDb);
+app.get("/social/health", async c => {
+  c.header("Cache-Control","no-store");
+  try {
+    await c.env.DB.prepare("SELECT 1").first();
+    return c.json({ok:true,backend:c.env.MOJI_SOCIAL_DATABASE_URL?"postgres":"d1"});
+  } catch { return c.json({ok:false,error:"社区数据库暂不可用"},503); }
+});
 app.route("/account", createAuthRoutes());
 app.get("/social/rank", getSocialRank);
 app.route("/social", socialRoutes(async (id, req, env) => {
-  const response = await app.fetch(new Request(new URL("/api/series/" + encodeURIComponent(id), req.url)), env as Bindings);
+  const appEnv = env as Bindings;
+  const catalogEnv = { ...appEnv, DB: appEnv.MOJI_CATALOG_DB ?? appEnv.DB };
+  let bucket = 0;
+  for (let i=0; i<id.length; i++) bucket=(Math.imul(bucket,31)+id.charCodeAt(i))&255;
+  try {
+    const indexed = await catalogEnv.ASSETS.fetch(new Request(new URL("/search/work-ids/" + bucket + ".json", req.url)));
+    if (indexed.ok) {
+      const rows = await indexed.json() as [string,string][];
+      const value = Array.isArray(rows) ? rows.find(row => row[0] === id)?.[1] : undefined;
+      if (typeof value === "string" && value) return value;
+    }
+  } catch { /* can fall back to the existing metadata route */ }
+  const response = await app.fetch(new Request(new URL("/api/series/" + encodeURIComponent(id), req.url)), catalogEnv);
   if (!response.ok) return null;
   const data = await response.json() as { id?: string; title?: string };
   return data.id === id && typeof data.title === "string" ? data.title : null;

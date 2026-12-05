@@ -23,8 +23,8 @@ const seriesHref = (id: string, path: string) =>
 export const RANK_SQL = `
 WITH signals AS (
   SELECT work_id,
-    sum(kind = 'like') AS likes,
-    sum(kind = 'favorite') AS favorites,
+    sum(CASE WHEN kind = 'like' THEN 1 ELSE 0 END) AS likes,
+    sum(CASE WHEN kind = 'favorite' THEN 1 ELSE 0 END) AS favorites,
     0 AS comments
   FROM moji_social_reactions
   WHERE created_at >= ?1 AND created_at <= ?2 AND kind IN ('like', 'favorite')
@@ -57,7 +57,7 @@ export async function getSocialRank(c: RankContext) {
   try {
     const result = await c.env.DB.prepare(RANK_SQL).bind(since, through).all<RankedWork>();
     if (!result.success) return c.json({ error: "热度榜暂不可用，请稍后再试" }, 503);
-    const items = result.results.map((row) => ({ ...row, href: seriesHref(row.id, row.href) }));
+    const items = result.results.map((row) => ({ ...row, href: seriesHref(row.id, row.href), score: Number(row.score), likes: Number(row.likes), favorites: Number(row.favorites), comments: Number(row.comments) }));
     // This route returns only public aggregate counts. Never cache a failure.
     c.header("Cache-Control", "public, max-age=30");
     return c.json({ period, since, through, items });
