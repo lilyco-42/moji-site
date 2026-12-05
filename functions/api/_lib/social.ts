@@ -7,6 +7,7 @@ type Env = {Bindings:{DB:D1Database}};
 type TitleLookup = (id:string, request:Request) => Promise<string|null>;
 const now = () => Math.floor(Date.now()/1000);
 const goodId = (id:string) => /^[\p{L}\p{N}_.:-]{1,120}$/u.test(id) && id !== "." && id !== "..";
+const commentIdOk = (id:unknown): id is string => typeof id === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id);
 const href = (id:string) => "#/series/"+encodeURIComponent(id);
 
 export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"]) => ReturnType<TitleLookup>) {
@@ -40,12 +41,12 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     const user=await getSocialUser(c);
     const [counts,comments]=await Promise.all([
       c.env.DB.prepare("SELECT kind,COUNT(*) AS n,MAX(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS mine FROM moji_social_reactions WHERE work_id=? GROUP BY kind").bind(user?.id??"",id).all<{kind:string;n:number;mine:number}>(),
-      c.env.DB.prepare("SELECT c.id,c.body,c.created_at,u.username,c.user_id FROM moji_social_comments c JOIN social_users u ON u.id=c.user_id WHERE c.work_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 40").bind(id).all<{id:string;body:string;created_at:number;username:string;user_id:string}>(),
+      c.env.DB.prepare("SELECT c.id,c.body,c.created_at,u.username,c.user_id,c.reply_to,pu.username AS reply_username FROM moji_social_comments c JOIN social_users u ON u.id=c.user_id LEFT JOIN moji_social_comments p ON p.id=c.reply_to AND p.work_id=c.work_id LEFT JOIN social_users pu ON pu.id=p.user_id WHERE c.work_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 40").bind(id).all<{id:string;body:string;created_at:number;username:string;user_id:string;reply_to:string|null;reply_username:string|null}>(),
     ]);
     const like=counts.results.find(r=>r.kind==="like");
     const favorite=counts.results.find(r=>r.kind==="favorite");
     return c.json({likes:Number(like?.n??0),liked:!!like?.mine,favorited:!!favorite?.mine,
-      comments:comments.results.map(({id,body,created_at,username,user_id})=>({id,body,createdAt:Number(created_at),username,mine:!!user&&user.id===user_id}))});
+      comments:comments.results.map(({id,body,created_at,username,user_id,reply_to,reply_username})=>({id,body,createdAt:Number(created_at),username,mine:!!user&&user.id===user_id,replyTo:reply_to?{id:reply_username?reply_to:null,username:reply_username}:null}))});
   });
   router.put("/works/:id/reaction/:kind",async c=>{
     const id=c.req.param("id"), kind=c.req.param("kind"), user=await getSocialUser(c);
@@ -68,16 +69,27 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     const input=await c.req.json().catch(()=>null);
     const body=typeof input?.body==="string"?input.body.trim():"";
     if(!body || Array.from(body).length>500 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(body)) return c.json({error:"评论需为 1–500 个字"},400);
-    if(!await ensureWork(id,c.req.raw,c.env)) return c.json({error:"作品不存在"},404);
-    const ts=now(),commentId=crypto.randomUUID();
-    const res=await c.env.DB.prepare("INSERT INTO moji_social_comments (id,user_id,work_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM moji_social_comments WHERE user_id=? AND created_at>=?) < 4").bind(commentId,user.id,id,body,ts,user.id,ts-60).run();
-    if(!res.meta.changes) return c.json({error:"评论发送太快，请稍后再试"},429);
+    const parent = input?.replyTo;
+    if (parent !== undefined && parent !== null && !commentIdOk(parent)) return c.json({error:"要回复的评论无效"},400);
+    if (!parent && !await ensureWork(id,c.req.raw,c.env)) return c.json({error:"作品不存在"},404);
+    const ts=now(),commentId=crypto.randomUUID(), db=c.env.DB;
+    const result=parent
+      ? await db.prepare("INSERT INTO moji_social_comments (id,user_id,work_id,body,created_at,reply_to) SELECT ?,?,?,?, ?,p.id FROM moji_social_comments p WHERE p.id=? AND p.work_id=? AND (SELECT COUNT(*) FROM moji_social_comments WHERE user_id=? AND created_at>=?) < 4")
+        .bind(commentId,user.id,id,body,ts,parent,id,user.id,ts-60).run()
+      : await db.prepare("INSERT INTO moji_social_comments (id,user_id,work_id,body,created_at) SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM moji_social_comments WHERE user_id=? AND created_at>=?) < 4")
+        .bind(commentId,user.id,id,body,ts,user.id,ts-60).run();
+    if (!result.meta.changes) {
+      if (parent && !await db.prepare("SELECT 1 FROM moji_social_comments WHERE id=? AND work_id=?").bind(parent,id).first()) {
+        return c.json({error:"原评论已删除或不属于这部作品"},404);
+      }
+      return c.json({error:"评论发送太快，请稍后再试"},429);
+    }
     return c.json({ok:true,id:commentId},201);
   });
   router.delete("/works/:id/comments/:comment",async c=>{
     const id=c.req.param("id"), comment=c.req.param("comment"), user=await getSocialUser(c);
     if(!user) return c.json({error:"请先登录"},401);
-    if(!goodId(id)||!/^[a-f0-9-]{36}$/.test(comment)) return c.json({error:"评论无效"},400);
+    if(!goodId(id)||!commentIdOk(comment)) return c.json({error:"评论无效"},400);
     const res=await c.env.DB.prepare("DELETE FROM moji_social_comments WHERE id=? AND work_id=? AND user_id=?").bind(comment,id,user.id).run();
     if(!res.meta.changes) return c.json({error:"评论不存在或不属于你"},404);
     return c.json({ok:true});

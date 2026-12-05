@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, UserRound } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, Reply, UserRound } from "lucide-react";
 
 type User = {id:string;username:string};
-type Comment = {id:string;body:string;username:string;createdAt:number;mine:boolean};
+type Comment = {id:string;body:string;username:string;createdAt:number;mine:boolean;replyTo?:{id:string|null;username:string|null}|null};
 type WorkState = {liked:boolean;favorited:boolean;likes:number;comments:Comment[]};
 type Saved = {id:string;title:string;href:string};
 const button = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-[13px] text-ink-300 transition hover:bg-ink-700 hover:text-ink-100 disabled:opacity-50";
@@ -183,6 +183,9 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
 export function WorkSocial({id,user}:{id:string;user:User|null}){
   const [state,setState]=useState<WorkState|null>(null);
   const [comment,setComment]=useState("");
+  const [replyTarget,setReplyTarget]=useState<{id:string;username:string}|null>(null);
+  const editor=useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { setReplyTarget(null); setComment(""); }, [id,user?.id]);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const url="/api/social/works/"+encodeURIComponent(id);
@@ -220,13 +223,22 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
         {user && (
           <form className="mb-4 space-y-2.5 px-1" onSubmit={async e => {
             e.preventDefault();
-            if (await write("/comments", "POST", { body: comment })) setComment("");
+            if (await write("/comments", "POST", { body: comment, replyTo: replyTarget?.id })) {
+              setComment("");
+              setReplyTarget(null);
+            }
           }}>
-            <label className="sr-only" htmlFor="moji-comment">发表评论</label>
-            <textarea id="moji-comment" className={field + " resize-y"} rows={3} maxLength={500}
-              placeholder="聊聊这部作品…" value={comment} onChange={e => setComment(e.target.value)} />
+            {replyTarget && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 px-3 text-[13px] text-ink-300">
+                <span className="max-w-full break-words">回复 @{replyTarget.username}</span>
+                <button type="button" className="row min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" onClick={() => { setReplyTarget(null); editor.current?.focus(); }}>取消回复</button>
+              </div>
+            )}
+            <label className="sr-only" htmlFor="moji-comment">{replyTarget ? "输入回复" : "发表评论"}</label>
+            <textarea ref={editor} id="moji-comment" className={field + " resize-y"} rows={3} maxLength={500}
+              placeholder={replyTarget ? "写下你的回复…" : "聊聊这部作品…"} value={comment} onChange={e => setComment(e.target.value)} />
             <button className={primary} disabled={busy || !comment.trim()}>
-              <MessageCircle size={15} aria-hidden="true" />发表评论
+              <MessageCircle size={15} aria-hidden="true" />{replyTarget ? "发送回复" : "发表评论"}
             </button>
           </form>
         )}
@@ -238,10 +250,16 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
             {state.comments.map(item => {
               const date = new Date(item.createdAt * 1000);
               return (
-                <li className="row rounded-lg px-2.5 py-2.5" key={item.id}>
+                <li className={"row rounded-lg px-2.5 py-2.5" + (item.replyTo ? " border-l border-white/15" : "")} key={item.id}>
+                  {item.replyTo && <p className="mb-1 break-words text-[12px] text-ink-400">
+                    <Reply size={12} className="mr-1 inline" aria-hidden="true" />
+                    {item.replyTo.username ? "回复 @" + item.replyTo.username : "原评论已删除"}
+                  </p>}
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-400">
                     <strong className="max-w-full break-words font-medium text-ink-100">{item.username}</strong>
                     <time dateTime={date.toISOString()}>{date.toLocaleDateString("zh-CN")}</time>
+                    {user && !item.mine && <button type="button" className="ml-auto min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" aria-label={`回复 @${item.username}`}
+                      disabled={busy} onClick={() => { setReplyTarget({ id: item.id, username: item.username }); editor.current?.focus(); }}>回复</button>}
                     {item.mine && <button type="button" className="ml-auto min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100 disabled:opacity-50"
                       disabled={busy} onClick={() => { if (confirm("删除这条评论？")) void write("/comments/" + encodeURIComponent(item.id), "DELETE"); }}>删除</button>}
                   </div>
