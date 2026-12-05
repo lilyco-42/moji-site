@@ -3,6 +3,8 @@ import { ChevronLeft, ChevronRight, Heart, Shield, UserRound } from "lucide-reac
 import { CommunitySection } from "./Social";
 
 type User = { id: string; username: string; createdAt: number; banned: boolean; emailVerified: boolean };
+type Detail = { username: string; createdAt: number; emailVerifiedAt: number | null; bannedAt: number | null; likeCount: number;
+  commentCount: number; recentComments: { id: string; body: string; createdAt: number; workId: string; title: string }[] };
 type Like = { id: string; title: string; likedAt: number };
 type Page<T> = { items: T[]; page: number; hasMore: boolean };
 type Result<T> = { state: "loading" } | { state: "error"; error: string } | { state: "ok"; data: Page<T> };
@@ -48,6 +50,7 @@ export function AdminUsers() {
   const selectedId = selected?.id;
   const [likePage, setLikePage] = useState(1);
   const [likeReload, setLikeReload] = useState(0);
+  const [detail, setDetail] = useState<{ data?: Detail; error?: string }>({});
   const [likes, setLikes] = useState<Result<Like>>({ state: "loading" });
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [reason, setReason] = useState("");
@@ -80,6 +83,16 @@ export function AdminUsers() {
     return () => controller.abort();
   }, [selectedId, likePage, likeReload]);
 
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    setDetail({});
+    void request<Detail>("/users/" + encodeURIComponent(selectedId), { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setDetail({ data }); })
+      .catch(error => { if (!controller.signal.aborted) setDetail({ error: error.message }); });
+    return () => controller.abort();
+  }, [selectedId, likeReload]);
+
   function search(event: FormEvent) {
     event.preventDefault();
     setPage(1);
@@ -89,6 +102,7 @@ export function AdminUsers() {
 
   function seeLikes(user: User) {
     setLikes({ state: "loading" });
+    setDetail({});
     setLikePage(1);
     setSelected(user);
     setLikeReload(n => n + 1);
@@ -119,6 +133,7 @@ export function AdminUsers() {
         items: current.data.items.map(row => row.id === user.id ? { ...row, banned: result.banned } : row),
       } } : current);
       setSelected(current => current?.id === user.id ? { ...current, banned: result.banned } : current);
+      if (selectedId === user.id) setLikeReload(n => n + 1);
       setNotice("@" + user.username + (result.banned ? " 已封禁。" : " 已解封。"));
       setConfirm(null);
       setReason("");
@@ -157,7 +172,7 @@ export function AdminUsers() {
               <td className="whitespace-nowrap px-2 py-2">{user.emailVerified ? "已验证" : "未验证"}</td>
               <td className="whitespace-nowrap px-2 py-2">{user.banned ? "已封禁" : "正常"}</td>
               <td className="px-2 py-2"><div className="flex flex-wrap gap-1.5">
-                <button className={button} type="button" onClick={() => seeLikes(user)} aria-label={"查看 @" + user.username + " 的点赞"}>查看点赞</button>
+                <button className={button} type="button" onClick={() => seeLikes(user)} aria-label={"查看 @" + user.username + " 的用户详情"}>用户详情</button>
                 <button className={button} type="button" disabled={writing}
                   onClick={() => openConfirm(user)} aria-label={(user.banned ? "解封" : "封禁") + " @" + user.username}>{user.banned ? "解封" : "封禁"}</button>
               </div></td>
@@ -181,7 +196,29 @@ export function AdminUsers() {
         </div>
       </form>
     </CommunitySection>}
-    {selected && <CommunitySection title={"@" + selected.username + " 点赞的作品"}>
+    {selected && <>
+      <CommunitySection title={"@" + selected.username + " 的站内活动"}>
+        {detail.error ? <p role="alert" className={subdued}>{detail.error}</p> : !detail.data ? <p role="status" className={subdued}>正在加载详情…</p> : <>
+          <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+            {[
+              ["注册日期", date(detail.data.createdAt)],
+              ["邮箱验证", detail.data.emailVerifiedAt ? date(detail.data.emailVerifiedAt) : "未验证"],
+              ["账号状态", detail.data.bannedAt ? "封禁于 " + date(detail.data.bannedAt) : "正常"],
+              ["已赞作品", String(detail.data.likeCount)],
+              ["公开评论", String(detail.data.commentCount)],
+            ].map(([label,value]) => <div key={label} className="rounded-lg border border-white/10 p-2"><dt className="text-ink-400">{label}</dt><dd className="mt-1 text-ink-100">{value}</dd></div>)}
+          </dl>
+          <h3 className="mb-2 mt-4 text-sm text-ink-300">最近公开评论</h3>
+          {detail.data.recentComments.length === 0 ? <p className={subdued}>暂无评论。</p> : <ul className="space-y-1">
+            {detail.data.recentComments.map(c => <li className="row rounded-lg border border-white/10 p-2 text-sm" key={c.id}>
+              <a className="font-medium text-ink-100 hover:underline" href={"#/series/" + encodeURIComponent(c.workId)}>{c.title}</a>
+              <span className="ml-2 text-xs text-ink-400">{date(c.createdAt)}</span>
+              <p className="mt-1 whitespace-pre-wrap break-words text-ink-300">{c.body}</p>
+            </li>)}
+          </ul>}
+        </>}
+      </CommunitySection>
+      <CommunitySection title={"@" + selected.username + " 点赞的作品"}>
       {likes.state === "loading" && <p role="status" className={subdued}>正在加载点赞…</p>}
       {likes.state === "error" && <div className="flex flex-wrap items-center gap-2"><p role="alert" className={subdued}>{likes.error}</p>
         <button className={button} type="button" onClick={() => setLikeReload(n => n + 1)}>重试</button></div>}
@@ -195,7 +232,8 @@ export function AdminUsers() {
         </ul>}
         <Pages page={likes.data.page} hasMore={likes.data.hasMore} previous={() => setLikePage(n => Math.max(1, n - 1))} next={() => setLikePage(n => n + 1)} />
       </>}
-      <button type="button" className={button + " mt-3"} onClick={() => setSelected(null)}>关闭点赞列表</button>
-    </CommunitySection>}
+      <button type="button" className={button + " mt-3"} onClick={() => setSelected(null)}>关闭用户详情</button>
+      </CommunitySection>
+    </>}
   </div>;
 }

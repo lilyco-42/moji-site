@@ -43,6 +43,11 @@ try{
  assert.match(list.headers.get("cache-control"),/no-store/);
  assert.deepEqual((await list.json()).items,[{id:reader,username:"testreader",createdAt:now,banned:false,emailVerified:false}]);
  assert.equal((await (await get("/users?q=%25",t1)).json()).items.length,0);
+ db.prepare("INSERT INTO moji_social_comments(id,user_id,work_id,body,created_at) VALUES(?,?,?,?,?)").run("testcomment",reader,"demo1","Public comment",now);
+ assert.equal((await get("/users/"+reader,t2)).status,403);
+ const detail=await get("/users/"+reader,t1);
+ assert.equal(detail.status,200);
+ assert.deepEqual(await detail.json(),{username:"testreader",createdAt:now,emailVerifiedAt:null,bannedAt:null,likeCount:1,commentCount:1,recentComments:[{id:"testcomment",body:"Public comment",createdAt:now,workId:"demo1",title:"Demo liked"}]});
  const likes=await get("/users/"+reader+"/likes",t1);
  assert.deepEqual((await likes.json()).items,[{id:"demo1",title:"Demo liked",href:"#/series/demo1",likedAt:now}]);
  assert.equal((await get("/users/"+"33333333-3333-4333-8333-333333333333"+"/likes",t1)).status,404);

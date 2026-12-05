@@ -39,6 +39,29 @@ export function createAdminRoutes() {
     return c.json({items:rows.results.slice(0,pageSize).map(r=>({id:r.id,username:r.username,createdAt:Number(r.created_at),banned:Number(r.banned)===1,emailVerified:Number(r.email_verified)===1})),page,hasMore:rows.results.length>pageSize&&page<200});
   });
 
+  router.get("/users/:id",async c=>{
+    const id=c.req.param("id");
+    if (!validSocialUserId(id)) return c.json({error:"用户编号无效"},400);
+    const db=c.env.DB;
+    const profile=await db.prepare(
+      "SELECT u.username,u.created_at,e.verified_at,b.banned_at,"+
+      "(SELECT COUNT(*) FROM moji_social_reactions r WHERE r.user_id=u.id AND r.kind='like') AS likes,"+
+      "(SELECT COUNT(*) FROM moji_social_comments c WHERE c.user_id=u.id) AS comments "+
+      "FROM social_users u LEFT JOIN moji_social_user_emails e ON e.user_id=u.id "+
+      "LEFT JOIN moji_social_user_bans b ON b.user_id=u.id WHERE u.id=?",
+    ).bind(id).first<{username:string;created_at:number;verified_at:number|null;banned_at:number|null;likes:number;comments:number}>();
+    if (!profile) return c.json({error:"用户不存在"},404);
+    const recent=await db.prepare(
+      "SELECT c.id,c.body,c.created_at,w.work_id,w.title FROM moji_social_comments c "+
+      "JOIN moji_social_works w ON c.work_id=w.work_id WHERE c.user_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 5",
+    ).bind(id).all<{id:string;body:string;created_at:number;work_id:string;title:string}>();
+    return c.json({username:profile.username,createdAt:Number(profile.created_at),
+      emailVerifiedAt:profile.verified_at==null?null:Number(profile.verified_at),
+      bannedAt:profile.banned_at==null?null:Number(profile.banned_at),
+      likeCount:Number(profile.likes),commentCount:Number(profile.comments),
+      recentComments:recent.results.map(r=>({id:r.id,body:r.body,createdAt:Number(r.created_at),workId:r.work_id,title:r.title}))});
+  });
+
   router.get("/users/:id/likes",async c=>{
     const userId=c.req.param("id"), page=readPage(c.req.query("page"));
     if (!validSocialUserId(userId)||!page) return c.json({error:"查询参数无效"},400);
