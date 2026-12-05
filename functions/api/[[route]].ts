@@ -1,3 +1,4 @@
+import { softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
@@ -29,6 +30,7 @@ import {
   FIND_PROBE_CONCURRENCY,
   FIND_SEARCH_VARIANTS,
   SEARCH_DB_TIMEOUT_MS,
+  SEARCH_OPTIONAL_LIVE_MS,
   TRENDING_DB_TIMEOUT_MS,
 } from "./_lib/config";
 
@@ -701,10 +703,11 @@ app.get("/search", (context) => {
   const limit = clamp(context.req.query("limit"), 24);
   // 同一个查询 2 分钟内结果稳定：命中边缘缓存后不再回源、不再查 D1、不再解分片。
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
-  return withEdgeCache(context.req.url, { seconds: 120 }, () => search(context, raw, limit));
+  const complete = context.req.query("complete") === "1";
+  return withEdgeCache(context.req.url, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
-const search = async (context: Context, raw: string, limit: number) => {
+const search = async (context: Context, raw: string, limit: number, complete: boolean) => {
   const query = canonicalQuery(raw);
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
@@ -713,20 +716,24 @@ const search = async (context: Context, raw: string, limit: number) => {
   // 拉丁词同样要查漫蛙——站里有大量英文标题的同人/短篇（`Parasitize`），
   // 只走静态分片会漏。命中质量由 mwScore 把关，跑题的会被打成 9 丢掉。
   const mwTerm = raw.trim().length >= 2 ? raw.trim() : "";
-  // 两路并行：本地快照（覆盖全部 15,188 部，不依赖上游可用性）+ 上游搜索（补上游独有的相关度）。
-  // 上游挂了、慢了都不影响本地命中，这是「搜索不到」的主要修复。
-  const mwPromise = mwTerm
-    ? Promise.all([
-        // 全量索引（约 17 万部）先出候选：目录快照只有 15,189 部，
-        // 长尾作品（`Parasitize`、`极道高校生` 这类）只有全量索引能定位。
-        mwFullSearch(context, mwTerm, Math.min(24, limit)).catch(() => []),
-        mwLocalSearch(context, mwTerm, Math.min(16, limit)).catch(() => []),
-        // 查询词本身不含衍生标记时，上游结果里的同人/画集一律不进搜索结果：
-        // 搜「我的英雄学院」不该给出四本 H 同人本当结果。
-        mwEntries(mwTerm, Math.min(12, limit)).then((list) =>
-          DERIVATIVE.test(mwTerm) ? list : list.filter((entry) => !DERIVATIVE.test(entry[1]) && !BRACKETED.test(entry[1])),
-        ).catch(() => []),
-      ]).then(([full, local, remote]) => {
+  // 保留全文索引和静态快照；外部实时来源只在结果稀少时是硬依赖。
+  const indexed = mwTerm ? Promise.all([
+    mwFullSearch(context, mwTerm, Math.min(24, limit)).catch(() => []),
+    mwLocalSearch(context, mwTerm, Math.min(16, limit)).catch(() => []),
+  ]) : Promise.resolve([[], []] as [Row[], Row[]]);
+  const live = mwTerm ? mwEntries(mwTerm, Math.min(12, limit)).then(list =>
+    DERIVATIVE.test(mwTerm) ? list : list.filter(entry => !DERIVATIVE.test(entry[1]) && !BRACKETED.test(entry[1])),
+  ).catch(() => []) : Promise.resolve([] as Row[]);
+  const quickLive = softDeadline(live, SEARCH_OPTIONAL_LIVE_MS);
+  const mergeLive = async (items: Row[]) => {
+    const [full, local] = await indexed;
+    const result = !complete && sufficientLocal([...full, ...local, ...items], raw, query, limit)
+      ? await quickLive : {ready:true as const,value:await live};
+    const remote = result.ready ? result.value : [];
+    if (!result.ready) {
+      context.header("cache-control", "no-store");
+      context.header("x-moji-search-partial", "1");
+    }
         const seen = new Set<string>();
         const merged = [...full, ...local, ...remote].filter((entry) =>
           seen.has(entry[0]) ? false : (seen.add(entry[0]), true),
@@ -746,8 +753,7 @@ const search = async (context: Context, raw: string, limit: number) => {
               a.order - b.order,
           )
           .map(({ entry }) => entry);
-      })
-    : Promise.resolve([]);
+  };
   const api = rest(context.env);
   if (api) {
     // Postgres 侧把「前缀优先 + 中段补齐」压进一个 SQL 函数（search_series），一次往返拿全。
@@ -757,7 +763,7 @@ const search = async (context: Context, raw: string, limit: number) => {
       api.headers,
     );
     if (items) {
-      const mw = await mwPromise;
+      const mw = await mergeLive(items.map(row));
       const merged = [...mw, ...items.map(row)];
       return context.json({ items: merged.slice(0, limit), mode: "rpc", backend: "postgres" });
     }
@@ -765,7 +771,7 @@ const search = async (context: Context, raw: string, limit: number) => {
   const safe = escape(query.toLowerCase());
   if (dbDown()) {
     const items = await assetSearch(context, query, limit);
-    const mw = await mwPromise;
+    const mw = await mergeLive(items);
     return context.json({
       items: mergeRows([mw, items], limit, raw),
       mode: mw.length ? "static+manwa" : "static",
@@ -812,7 +818,7 @@ const search = async (context: Context, raw: string, limit: number) => {
       contains.results.map(row).forEach(push);
       mode = "prefix+contains";
     }
-    const mw = await mwPromise;
+    const mw = await mergeLive(items);
     // 与静态分支一致：按标题贴合度重排，别让漫蛙组整组压在正传前面。
     return context.json({
       items: mergeRows([mw, items], limit, raw),
@@ -823,7 +829,7 @@ const search = async (context: Context, raw: string, limit: number) => {
     // D1 日读额度打满时改用 Pages 自带的 /search 分片 + 词索引，检索能力基本不降级。
     tripDb(String(error));
     const items = await assetSearch(context, query, limit);
-    const mw = await mwPromise;
+    const mw = await mergeLive(items);
     return context.json({ items: mergeRows([mw, items], limit, raw), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }
 };

@@ -42,6 +42,7 @@ jobs:
           node scripts/test-registration-guard.mjs
           node scripts/test-recommend-rank.mjs
           node scripts/test-recommendations.mjs
+          node scripts/test-search-deadline.mjs
 
       - name: Build static site
         run: npm run build

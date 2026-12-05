@@ -68,9 +68,9 @@ export function loadFallback(): Promise<Catalog> {
   return fallbackPromise;
 }
 
-const get = async (path: string): Promise<Entry[] | null> => {
+const get = async (path: string, signal?: AbortSignal): Promise<Entry[] | null> => {
   try {
-    const response = await fetch(path);
+    const response = await fetch(path, {signal});
     if (!response.ok) return null;
     const payload = (await response.json()) as { items: Entry[] };
     return payload.items;
@@ -81,8 +81,30 @@ const get = async (path: string): Promise<Entry[] | null> => {
 
 export const trending = (limit = 12): Promise<Entry[] | null> => get(`/api/trending?limit=${limit}`);
 
-export const search = (query: string, limit = 40): Promise<Entry[] | null> =>
-  get(`/api/search?q=${encodeURIComponent(query)}&limit=${limit}`);
+type SearchDetail = {items: Entry[]; partial: boolean};
+async function serverSearch(query: string, limit: number, signal?: AbortSignal, complete = false): Promise<SearchDetail | null> {
+  try {
+    const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&limit=${limit}` + (complete?"&complete=1":""),{signal});
+    if(!response.ok) return null;
+    const payload=await response.json() as {items?:Entry[]};
+    return Array.isArray(payload.items) ? {items:payload.items,partial:response.headers.get("x-moji-search-partial")==="1"}:null;
+  } catch {return null;}
+}
+export const search = async (query: string, limit = 40, signal?: AbortSignal): Promise<Entry[] | null> =>
+  (await serverSearch(query,limit,signal))?.items??null;
+
+export async function searchWithFallbackDetail(query: string, limit = 40, signal?: AbortSignal, complete = false): Promise<SearchDetail> {
+  const empty = {items:[],partial:false};
+  if (signal?.aborted || !query.trim()) return empty;
+  const result = await serverSearch(query, limit, signal, complete);
+  if (signal?.aborted) return empty;
+  if (result?.items.length) return result;
+  const fallback = await localSearchWords(query, limit);
+  return signal?.aborted ? empty : {items:fallback,partial:false};
+}
+export async function searchWithFallback(query: string, limit = 40, signal?: AbortSignal): Promise<Entry[]> {
+  return (await searchWithFallbackDetail(query,limit,signal)).items;
+}
 
 export const detail = async (id: string): Promise<Record<string, unknown> | null> => {
   try {

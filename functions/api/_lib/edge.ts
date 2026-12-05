@@ -10,12 +10,13 @@ const cacheKeyOf = (url: string): Request => new Request(CACHE_ORIGIN + "/edge" 
 
 // 只缓存「纯读取」的响应：带 set-cookie 或非 200 的一律跳过。
 const cacheable = (res: Response): boolean =>
-  res.status === 200 && !res.headers.has("set-cookie");
+  res.status === 200 && !res.headers.has("set-cookie") && !/\b(?:private|no-store)\b/i.test(res.headers.get("cache-control") ?? "");
 
 export const withEdgeCache = async (
   requestUrl: string,
   policy: CachePolicy,
   produce: () => Promise<Response>,
+  deferWrite?: (promise: Promise<void>) => void,
 ): Promise<Response> => {
   const key = cacheKeyOf(requestUrl);
   try {
@@ -37,10 +38,11 @@ export const withEdgeCache = async (
   headers.set("x-moji-cache", "miss");
   // 需要 clone：原响应要返回给用户，缓存里存一份独立副本。
   const copy = new Response(res.body, { status: res.status, headers });
-  try {
-    await caches.default.put(key, copy.clone());
-  } catch (error) {
+  const cacheCopy=copy.clone();
+  const write = Promise.resolve().then(()=>caches.default.put(key,cacheCopy)).catch(error => {
     console.error("edge cache write failed", String(error));
-  }
+  });
+  if (deferWrite) deferWrite(write);
+  else await write;
   return copy;
 };

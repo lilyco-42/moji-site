@@ -6,6 +6,7 @@ export const UPSTREAM_RETRIES = 2; // 429/5xx/超时 的额外重试次数
 export const RETRY_BASE_MS = 350; // 指数退避基数（350 / 700 / 1400）
 export const RETRY_JITTER_MS = 120; // 抖动，避免并发重试打成同步尖峰
 
+export const SEARCH_OPTIONAL_LIVE_MS = 300; // 已有明确的本地结果时，慢上游只做补充。
 export const SEARCH_DB_TIMEOUT_MS = 1_500; // D1 查询超过这个时间就直接走静态分片
 export const TRENDING_DB_TIMEOUT_MS = 1_200;
 

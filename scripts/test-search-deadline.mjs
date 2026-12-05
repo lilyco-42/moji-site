@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import {softDeadline,sufficientLocal} from "../functions/api/_lib/search-deadline.ts";
+
+const broad=Array.from({length:12},(_,i)=>[String(i),"Spy title "+i]);
+assert.equal(sufficientLocal(broad,"spy","spy",40),false,"broad with no exact title must preserve upstream recall");
+assert.equal(sufficientLocal([["a","One Piece"]],"海贼王","one piece",40),false,"sparse exact hits must augment");
+const exact=Array.from({length:8},(_,i)=>[String(i),i===0?"One Piece":"One Piece "+i]);
+assert.equal(sufficientLocal(exact,"海贼王","one piece",40),true,"canonical exact alias plus local variants");
+assert.equal(sufficientLocal(Array(10).fill(["a","One Piece"]),"海贼王","one piece",40),false,"duplicate source IDs don't inflate confidence");
+assert.deepEqual(await softDeadline(Promise.resolve(["hit"]),100),{ready:true,value:["hit"]});
+let finish;
+const late=new Promise(resolve=>{finish=resolve;});
+assert.deepEqual(await softDeadline(late,5),{ready:false});
+finish(["upstream-only"]);
+assert.deepEqual(await late,["upstream-only"],"full and sparse searches can still await upstream");
+console.log("Search: alias, sparse/broad recall, deduplication, and optional-source deadline passed");
+
+const {searchWithFallbackDetail}=await import("../src/data.ts");
+const originalFetch=globalThis.fetch, calls=[];
+try {
+  globalThis.fetch=async (path,init)=>{
+    calls.push([path,init?.signal]);
+    return new Response(JSON.stringify({items:[["safe","One Piece",1999,1,"","kitsu"]]}),{headers:{"x-moji-search-partial":path.includes("complete")?"0":"1"}});
+  };
+  const controller=new AbortController();
+  assert.equal((await searchWithFallbackDetail("海贼王",40,controller.signal)).partial,true);
+  assert.equal((await searchWithFallbackDetail("海贼王",40,controller.signal,true)).partial,false);
+  assert.match(calls[1][0],/&complete=1$/);
+  assert.equal(calls[0][1],controller.signal);
+  controller.abort();
+  assert.deepEqual(await searchWithFallbackDetail("海贼王",40,controller.signal),{items:[],partial:false});
+  assert.equal(calls.length,2);
+  console.log("Search browser fetch: partial signal, complete query and aborted request passed");
+} finally {globalThis.fetch=originalFetch;}

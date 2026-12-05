@@ -58,6 +58,12 @@ body {
 
 .row[data-active="true"] { background: #303030; }
 
+/* Fixed-height search rows keep scroll geometry while the browser skips offscreen paint/layout. */
+.moji-result-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: 72px;
+}
+
 @keyframes rise {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }

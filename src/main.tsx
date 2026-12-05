@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
-import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
+import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdFind, mdLangLabel, rememberEntries, searchWithFallbackDetail, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
@@ -71,7 +71,8 @@ export function App() {
     const initial = parseRoute(window.location.hash);
     return initial.view === "search" ? initial.term : "";
   });
-  const [hits, setHits] = useState<Entry[]>([]);
+  const [searchResult,setSearchResult]=useState<{term:string;hits:Entry[];failed:boolean;partial:boolean;full:boolean}|null>(null);
+  const [fullSearchTerm,setFullSearchTerm]=useState<string|null>(null);
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
   const account = useSocialAccount();
@@ -134,57 +135,35 @@ export function App() {
     return () => { alive = false; };
   }, [isHome]);
 
-  // 搜索词进 URL（#/search/<词>），刷新、分享、后退都能还原结果。
-  const [term, setTerm] = useState(() => {
-    const initial = parseRoute(window.location.hash);
-    return initial.view === "search" ? initial.term : "";
-  });
+  // URL is the sole submitted query; typing only updates the input.
+  const term = route.view==="search" ? route.term.trim() : "";
+  const current = searchResult?.term===term ? searchResult : null;
+  const hits = current?.hits ?? [];
+  const fullSearch=fullSearchTerm===term;
+  const searchPending = !!term && !current;
+  const searchMorePending=!!(fullSearch&&current?.partial&&!current.full);
+  useEffect(() => { setQuery(term); }, [term]);
 
-  // 输入框跟着路由走：点「新搜索」、后退回搜索页时同步回填。
-  useEffect(() => {
-    const next = route.view === "search" ? route.term : "";
-    setQuery(next);
-    setTerm(next);
-  }, [route]);
-
-  const submitSearch = useCallback(
-    (next: string) => {
-      const value = next.trim();
-      setQuery(value);
-      setTerm(value);
-      if (value) navigate(`/search/${encodeURIComponent(value)}`);
-    },
-    [],
-  );
+  const submitSearch = useCallback((next: string) => {
+    const value=next.trim();
+    setQuery(value);
+    if(value)navigate(`/search/${encodeURIComponent(value)}`);
+    else navigate("/");
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    if (!term) {
-      setHits([]);
-      return;
-    }
-    // 搜索优先 /api/search（D1 / Supabase rpc）；不可用时走静态分片 + 词索引
-    // （/search/<首字符>.json + /search/words/<字母>.json），覆盖全部十万部目录，
-    // 而且能命中标题中段和跨桶的词，不是只搜 catalog-lite 的前 2 万条。
-    search(term, 40).then((items) => {
-      if (!alive) return;
-      if (items && items.length) {
-        rememberEntries(items);
-        setHits(items);
-        return;
-      }
-      localSearchWords(term, 40)
-        .then((entries) => {
-          if (!alive) return;
-          setHits(entries);
-          rememberEntries(entries);
-        })
-        .catch(() => alive && setHits([]));
-    });
-    return () => {
-      alive = false;
+    if (!term) return;
+    const controller=new AbortController();
+    const apply=(items:Entry[],failed=false,partial=false)=>{
+      if(controller.signal.aborted)return;
+      if(items.length)rememberEntries(items);
+      startTransition(()=>{if(!controller.signal.aborted)setSearchResult(previous=>fullSearch&&failed&&previous?.term===term?{...previous,full:true}:{term,hits:items,failed,partial,full:fullSearch});});
     };
-  }, [term]);
+    void searchWithFallbackDetail(term,40,controller.signal,fullSearch)
+      .then(({items,partial})=>apply(items,false,partial))
+      .catch(()=>apply([],true));
+    return ()=>controller.abort();
+  },[term,fullSearch]);
 
   const readableById = useMemo(() => {
     const map = new Map<string, ReadableSeries>();
@@ -296,6 +275,10 @@ export function App() {
               onSubmit={submitSearch}
               term={term}
               hits={hits}
+              searchPending={searchPending}
+              searchFailed={!!current?.failed}
+              searchMorePending={searchMorePending}
+              onMoreSearch={current?.partial&&!fullSearch?()=>setFullSearchTerm(term):undefined}
               hot={hot}
               onPick={onPick}
             />
@@ -522,6 +505,10 @@ function Home({
   onSubmit,
   term,
   hits,
+  searchPending,
+  searchFailed,
+  searchMorePending,
+  onMoreSearch,
   hot,
   onPick,
 }: {
@@ -531,30 +518,39 @@ function Home({
   onSubmit: (next: string) => void;
   term: string;
   hits: Entry[];
+  searchPending: boolean;
+  searchFailed: boolean;
+  searchMorePending: boolean;
+  onMoreSearch?:()=>void;
   hot: Entry[];
   onPick: (id: string) => void;
 }) {
   const [showAllReadable, setShowAllReadable] = useState(false);
-  const readableMatches = term
-    ? readable.series.filter((item) => {
-        const needle = term.toLowerCase();
-        return item.title.toLowerCase().includes(needle) || (item.author ?? "").toLowerCase().includes(needle);
-      })
-    : [];
-  // 可读作品在 D1 里也有一条目记录（用来被搜到），这里把它们从元数据结果里剔掉，避免同一部作品出现两次。
-  const readableIds = new Set(readableMatches.map((item) => item.id));
-  const metadataHits = hits.filter((entry) => !readableIds.has(entry[0]));
-  // 继续阅读：从 localStorage 里挑出有进度的作品，按「读到第几页」排前面，对齐 chatgpt 的「最近」区
-  const resuming = readable.series
-    .map((series) => {
+  const readableMatches = useMemo(() => {
+    const needle = term.toLowerCase();
+    return needle ? readable.series.filter((item) =>
+      item.title.toLowerCase().includes(needle) || (item.author ?? "").toLowerCase().includes(needle)) : [];
+  }, [readable.series, term]);
+  // Avoid processing the same rows and reading localStorage on every search-box keystroke.
+  const metadataHits = useMemo(() => {
+    const readableIds = new Set(readableMatches.map(item => item.id));
+    return hits.filter(entry => !readableIds.has(entry[0]));
+  }, [hits, readableMatches]);
+  const resuming = useMemo(() => {
+    if (term) return [];
+    const items: { series: ReadableSeries; chapter: ReadableSeries["chapters"][number]; page: number; total: number }[] = [];
+    for (const series of readable.series) {
       const saved = loadResume(series.id);
-      if (!saved) return null;
-      const chapter = series.chapters.find((item) => item.id === saved.chapter);
-      if (!chapter) return null;
-      return { series, chapter, page: saved.page, total: chapter.pages.length };
-    })
-    .filter((item): item is { series: ReadableSeries; chapter: ReadableSeries["chapters"][number]; page: number; total: number } => item !== null)
-    .slice(0, 4);
+      if (!saved) continue;
+      const chapter = series.chapters.find(item => item.id === saved.chapter);
+      if (!chapter) continue;
+      items.push({ series, chapter, page: saved.page, total: chapter.pages.length });
+      if (items.length === 4) break;
+    }
+    return items;
+  }, [readable.series, term]);
+  const readablePriority = readableMatches.findIndex(item => Boolean(item.cover));
+  const metadataPriority = readablePriority < 0 ? metadataHits.findIndex(entry => Boolean(entry[4])) : -1;
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16">
       {!term ? (
@@ -602,11 +598,14 @@ function Home({
       ) : (
         <div className="sticky top-0 z-10 -mx-4 bg-ink-800/95 px-4 pb-3 pt-4 backdrop-blur-md">
           <Composer value={query} onChange={onQuery} onSubmit={onSubmit} placeholder="搜索作品标题" />
-          <div className="mt-2 px-1 text-xs text-ink-400">
-            {readableMatches.length + metadataHits.length > 0
-              ? `找到 ${readableMatches.length + metadataHits.length} 条匹配`
-              : "没有匹配的作品，换个关键词试试"}
+          <div className="mt-2 px-1 text-xs text-ink-400" role="status" aria-live="polite">
+            {searchPending ? "正在搜索…" : searchFailed && !readableMatches.length ? "搜索暂时不可用，请稍后重试。" :
+              readableMatches.length + metadataHits.length > 0
+                ? `找到 ${readableMatches.length + metadataHits.length} 条匹配`
+                : "没有匹配的作品，换个关键词试试"}
           </div>
+          {onMoreSearch && <button type="button" onClick={onMoreSearch} className="row mt-1 rounded px-1 py-1 text-xs text-ink-300">继续查找更多结果</button>}
+          {searchMorePending && <p className="mt-1 px-1 text-xs text-ink-400" role="status">正在查询更多来源…</p>}
         </div>
       )}
 
@@ -615,15 +614,15 @@ function Home({
           {readableMatches.length > 0 && (
             <div className="mb-3 rounded-xl border border-white/10 bg-ink-850/60 p-2">
               <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读全文</div>
-              {readableMatches.map((item) => (
+              {readableMatches.map((item, index) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onPick(item.id)}
-                  className="row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left"
+                  className="row moji-result-row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left"
                 >
                   <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
-                    <Artwork src={item.cover} alt={item.title} className="h-full w-full object-cover" />
+                    <Artwork src={item.cover} alt={item.title} width={44} height={56} priority={index === readablePriority} className="h-full w-full object-cover" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] text-ink-100">{item.title}</div>
@@ -637,8 +636,8 @@ function Home({
               ))}
             </div>
           )}
-          {metadataHits.map((entry) => (
-            <ResultRow key={entry[0]} entry={entry} onPick={onPick} />
+          {metadataHits.map((entry, index) => (
+            <ResultRow key={entry[0]} entry={entry} onPick={onPick} priority={index === metadataPriority} />
           ))}
         </div>
       ) : (
@@ -732,16 +731,16 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
-function ResultRow({ entry, onPick }: { entry: Entry; onPick: (id: string) => void }) {
+const ResultRow = memo(function ResultRow({ entry, onPick, priority = false }: { entry: Entry; onPick: (id: string) => void; priority?: boolean }) {
   const [id, title, year, popularity, cover, source] = entry;
   return (
     <button
       type="button"
       onClick={() => onPick(id)}
-      className="row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left"
+      className="row moji-result-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left"
     >
       <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
-        {cover && <Artwork src={coverUrl(cover)} alt={title} className="h-full w-full object-cover" />}
+        {cover && <Artwork src={coverUrl(cover)} alt={title} width={44} height={56} priority={priority} className="h-full w-full object-cover" />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] text-ink-100">{title}</div>
@@ -754,19 +753,22 @@ function ResultRow({ entry, onPick }: { entry: Entry; onPick: (id: string) => vo
       <ChevronRight size={16} className="shrink-0 text-ink-400" />
     </button>
   );
-}
+});
 
-function Artwork({ src, alt, className }: { src: string | null; alt: string; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
+const Artwork = memo(function Artwork({ src, alt, className, width = 180, height = 240, priority = false }: {
+  src: string | null; alt: string; className?: string; width?: number; height?: number; priority?: boolean;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (!src || src === failedSrc) {
     return (
       <div className={`flex items-center justify-center text-ink-600 ${className ?? ""}`}>
-        <ImageOff size={16} />
+        <ImageOff size={16} aria-hidden="true" />
       </div>
     );
   }
-  return <img src={src} alt={alt} loading="lazy" decoding="async" className={className} onError={() => setFailed(true)} />;
-}
+  return <img src={src} alt={alt} width={width} height={height} loading={priority ? "eager" : "lazy"}
+    fetchPriority={priority ? "high" : undefined} decoding="async" className={className} onError={() => setFailedSrc(src)} />;
+});
 
 // 漫蛙全站目录：/api/mw/catalog 无 tag 时读全量索引 public/manwa-all.txt（17.2 万部，
 // 按 id 倒序＝新作在前），带 tag 时读 public/manwa.json 快照（只有它带 tags）。
@@ -1003,7 +1005,7 @@ function SeriesView({
     <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
       <div className="flex gap-5">
         <div className="h-[168px] w-[124px] shrink-0 overflow-hidden rounded-xl bg-ink-750">
-          <Artwork src={cover} alt={title} className="h-full w-full object-cover" />
+          <Artwork src={cover} alt={title} width={124} height={168} priority className="h-full w-full object-cover" />
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold leading-snug text-ink-100">{title}</h1>
