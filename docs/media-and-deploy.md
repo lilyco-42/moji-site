@@ -37,7 +37,7 @@ curl -X PUT -H "Authorization: Bearer $TOK" -H 'content-type: image/avif' \
 > 而 wrangler 3 的 `peerOptional @cloudflare/workers-types@^4` 与本项目的 `^5.20261202.1` 冲突，
 > 直接 `ERESOLVE` 失败。改成 `npm ci` + `npx --no-install` 就没有这层临时安装。
 
-token 已在 2026-12-05 配好（`gh secret list -R lilyco-42/moji-site` 可见两个 secret）。
+token 已在 2026-12-05 配好（`gh secret list -R lilyco-42/moji-site` 可见两个 secret），当前用的是 `moji-gh-actions-v2`（Pages Write + Pages Metadata Read + Account Settings Read，作用域仅 account `b34633d3c44c7b0d09ee26336a45ecd4`，无过期时间）。
 重新创建的话：Cloudflare 控制台 → My Profile → API Tokens → Create Token，权限给
 `Account · Cloudflare Pages · Edit` + `Account · Account Metadata · Read`，然后
 
