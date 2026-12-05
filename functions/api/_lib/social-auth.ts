@@ -1,6 +1,9 @@
 import { Hono, type Context } from "hono";
 
-type AuthEnv = { Bindings: { DB?: D1Database } };
+import { bodyLimit } from "hono/body-limit";
+import { emailAddress, emailEnabled, emailState, sendEmailCode, verifyEmailCode, type EmailBindings } from "./social-email";
+
+type AuthEnv = { Bindings: EmailBindings };
 type SessionContext = {
   env: { DB?: D1Database };
   req: { header(name: string): string | undefined };
@@ -71,7 +74,7 @@ function cookie(token: string, maxAge: number) {
   return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
 }
 
-async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser) {
+async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const oldToken = sessionToken(c);
   const statements = [
@@ -81,7 +84,7 @@ async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUse
   if (oldToken) statements.push(db.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(oldToken)));
   await db.batch(statements);
   c.header("Set-Cookie", cookie(token, SESSION_AGE));
-  return c.json({ ok: true, user });
+  return c.json({ ok: true, user, ...extra });
 }
 
 async function readCredentials(c: Context<AuthEnv>, registering: boolean) {
@@ -127,7 +130,7 @@ async function readCredentials(c: Context<AuthEnv>, registering: boolean) {
   if (!password.length || encoder.encode(password).length > 128 || (registering && Array.from(password).length < 12)) {
     throw new Error("密码须至少 12 个字符，最多 128 字节");
   }
-  return { username, password };
+  return { username, password, email: emailAddress("email" in raw ? raw.email : null) };
 }
 
 function validOrigin(c: Context<AuthEnv>) {
@@ -164,13 +167,35 @@ export function createAuthRoutes() {
   });
   auth.onError((_error, c) => c.json({ ok: false, error: "账号服务暂不可用，请稍后重试" }, 503));
 
-  auth.get("/session", async (c) => c.json({ ok: true, user: await getSocialUser(c) }));
+  auth.get("/session", async c => {
+    const user=await getSocialUser(c);
+    const state=user ? await emailState(c.env,user.id) : {email:null,pendingEmail:null};
+    return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),...state});
+  });
+  auth.use("/email/*", bodyLimit({maxSize:1024,onError:c=>c.json({error:"请求过长"},413)}));
+  auth.post("/email/request",async c=>{
+    const user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    const body=await c.req.json().catch(()=>null);
+    const email=emailAddress(body?.email);
+    if(!email) return c.json({error:"请输入有效邮箱"},400);
+    const r=await sendEmailCode(c.env,user.id,email);
+    return r.ok ? c.json({ok:true}) : c.json({error:r.error},r.status);
+  });
+  auth.post("/email/verify",async c=>{
+    const user=await getSocialUser(c);
+    if(!user) return c.json({error:"请先登录"},401);
+    const body=await c.req.json().catch(()=>null);
+    const r=await verifyEmailCode(c.env,user.id,body?.code);
+    return r.ok ? c.json({ok:true}) : c.json({error:r.error},r.status);
+  });
 
   auth.post("/register", async (c) => {
     let input: Awaited<ReturnType<typeof readCredentials>>;
     try { input = await readCredentials(c, true); }
     catch (error) { return c.json({ ok: false, error: (error as Error).message }, 400); }
     const db = c.env.DB!;
+    if (emailEnabled(c.env) && !input.email) return c.json({error:"注册需要填写邮箱"},400);
     if (!await mayAttempt(c, db, "register")) return c.json({ ok: false, error: "注册过于频繁，请稍后再试" }, 429);
     const user = { id: crypto.randomUUID(), username: input.username };
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -178,7 +203,8 @@ export function createAuthRoutes() {
       "INSERT INTO social_users(id,username,password_hash,salt,created_at) VALUES(?,?,?,?,?) ON CONFLICT(username) DO NOTHING",
     ).bind(user.id, user.username, await passwordHash(input.password, salt), salt, seconds()).run();
     if (!result.meta.changes) return c.json({ ok: false, error: "用户名已被使用" }, 409);
-    return issueSession(c, db, user);
+    const delivery = emailEnabled(c.env) && input.email ? await sendEmailCode(c.env,user.id,input.email).catch(()=>null) : null;
+    return issueSession(c,db,user,{emailEnabled:emailEnabled(c.env),verificationSent:delivery?.ok??false});
   });
 
   auth.post("/login", async (c) => {

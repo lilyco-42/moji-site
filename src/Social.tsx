@@ -42,18 +42,23 @@ async function api<T>(url:string,method="GET",body?:unknown):Promise<T>{
 export function useSocialAccount(){
   const [user,setUser]=useState<User|null>(null);
   const [loading,setLoading]=useState(true);
+  const [mail,setMail]=useState({emailEnabled:false,email:null as string|null,pendingEmail:null as string|null});
   const refresh=useCallback(async()=>{
-    try { const data=await api<{user:User|null}>("/api/account/session");setUser(data.user); }
+    try { const data=await api<{user:User|null;emailEnabled?:boolean;email?:string|null;pendingEmail?:string|null}>("/api/account/session");setUser(data.user);setMail({emailEnabled:!!data.emailEnabled,email:data.email??null,pendingEmail:data.pendingEmail??null}); }
     catch { setUser(null); }
     finally { setLoading(false); }
   },[]);
   useEffect(()=>{ void refresh(); },[refresh]);
-  return {user,setUser,loading};
+  return {user,setUser,loading,refresh,...mail};
 }
 export function AccountView({account}:{account:ReturnType<typeof useSocialAccount>}){
   const [register,setRegister]=useState(false);
   const [username,setName]=useState("");
   const [password,setPassword]=useState("");
+  const [email,setEmail]=useState("");
+  const [code,setCode]=useState("");
+  const [emailNote,setEmailNote]=useState("");
+  const [emailBusy,setEmailBusy]=useState(false);
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState("");
   const [saved,setSaved]=useState<Saved[]>([]);
@@ -76,10 +81,25 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   async function submit(e:FormEvent){
     e.preventDefault();setBusy(true);setErr("");
     try{
-      if(user){await api("/api/account/logout","POST",{});account.setUser(null);setPage(1);}
-      else {const d=await api<{user:User}>("/api/account/"+(register?"register":"login"),"POST",{username,password});account.setUser(d.user);}
+      if(user){await api("/api/account/logout","POST",{});account.setUser(null);setEmail("");setCode("");setEmailNote("");setPage(1);void account.refresh();}
+      else {
+        const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&account.emailEnabled?{email}:{})});
+        account.setUser(d.user);
+        if(register&&d.emailEnabled){setEmailNote(d.verificationSent?"验证码已发出。":"账号已创建，邮件未发出，请在下方重试。");}
+        void account.refresh();
+      }
       setPassword("");
     }catch(e){setErr((e as Error).message);}finally{setBusy(false);}
+  }
+  async function submitMail(e:FormEvent, verify:boolean){
+    e.preventDefault();setEmailBusy(true);setEmailNote("");
+    try{
+      await api("/api/account/email/"+(verify?"verify":"request"),"POST",verify?{code}:{email});
+      setEmailNote(verify?"邮箱已验证。":"验证码已发出，有效期 15 分钟。");
+      if(verify)setCode("");
+      await account.refresh();
+    }catch(e){setEmailNote((e as Error).message);}
+    finally{setEmailBusy(false);}
   }
   return (
     <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
@@ -110,6 +130,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
                 密码
                 <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} required minLength={12} maxLength={128} />
               </label>
+              {register && account.emailEnabled && <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
               {register && <p className="text-[12px] text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
               <div className="flex flex-wrap items-center gap-2.5">
                 <button className={primary} disabled={busy}><LogIn size={15} aria-hidden="true" />{busy ? "提交中…" : register ? "注册并登录" : "登录"}</button>
@@ -122,6 +143,20 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
           {err && <p role="alert" className="mt-3 text-[12px] text-[#f2a4a4]">{err}</p>}
         </form>
       )}
+      {user && account.emailEnabled && <CommunitySection title="邮箱绑定">
+        {account.email ? <p className={muted}>已验证：{account.email}</p> : <div className="max-w-sm space-y-3">
+          <form className="space-y-2" onSubmit={e=>void submitMail(e,false)}>
+            <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)} placeholder={account.pendingEmail??"你的邮箱地址"}/></label>
+            <button className={button} disabled={emailBusy}>{account.pendingEmail?"重新发送验证码":"发送验证码"}</button>
+          </form>
+          {account.pendingEmail && <form className="space-y-2" onSubmit={e=>void submitMail(e,true)}>
+            <p className={muted}>验证码发往 {account.pendingEmail}</p>
+            <label className="block text-[13px] text-ink-300">验证码<input className={field} autoComplete="one-time-code" required maxLength={8} value={code} onChange={e=>setCode(e.target.value)}/></label>
+            <button className={primary} disabled={emailBusy}>验证并绑定</button>
+          </form>}
+          {emailNote && <p role="status" className={muted}>{emailNote}</p>}
+        </div>}
+      </CommunitySection>}
       {user && (
         <CommunitySection title="收藏作品">
           {collectionError ? <p role="alert" className="px-1 text-[12px] text-[#f2a4a4]">{collectionError}</p>

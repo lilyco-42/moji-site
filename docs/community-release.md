@@ -29,3 +29,12 @@ npx --no-install wrangler pages dev dist
 如果本机 Wrangler 已登录、目标 Supabase 项目尚未创建专用角色，可在 CachyOS 运行 `bash scripts/connect-community-supabase.sh`，在终端隐藏输入连接串。脚本应用私有 schema、生成单独密码、验证专用角色并把连接串直接写入部署密钥；不发布正式站，不把密码发到聊天。已有角色或密钥默认不覆盖。
 
 托管版优先使用 `MOJI_SOCIAL_HYPERDRIVE`，由 Cloudflare 用 Supabase CA 执行 `verify-full`，并关闭 SQL 缓存，避免账号、权限和评论读取过时。专用角色仅能访问墨页社区 schema。新环境应把 `wrangler.toml` 的绑定改为自己的配置 ID。
+
+## 邮箱验证
+
+未配置发信时，旧登录与注册仍可用，页面不会显示已验证邮箱。启用后，新账号须填写邮箱，现有账号在「我的收藏 / 登录」内可绑定。绑定需要回填邮件里的 8 位一次性验证码，15 分钟过期；邮箱不出现在公共评论 API。
+
+1. 在墨页当前 Supabase 项目应用 `supabase/migrations/0004_moji_email.sql`（本机 D1 对应 `migrations/0003_social_email.sql`）。
+2. 在 Resend 验证专用发信子域名（例如 `notify.lilyco42.top`），不要改根域名的现有收信 MX。生成仅限发信、绑定该域的密钥。
+3. 在 **Pages 预览**环境先配置三个服务端变量：`MOJI_RESEND_API_KEY`（密钥）、`MOJI_EMAIL_FROM`（已验证发件地址）和至少 32 字符的随机密钥 `MOJI_EMAIL_PEPPER`。不要提交源码或粘贴到聊天。发送真实验证码验收后再给正式环境配置并发布。未启用邮件时不强制填邮箱。
+4. 应用限制每账号 75 秒一次、每个地址每小时最多三次、全站每天最多 90 封，不开超额付费。发信供应商不可用时可重试，不会把邮箱标成已验证。
