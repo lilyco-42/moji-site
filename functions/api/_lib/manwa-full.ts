@@ -2,23 +2,30 @@
 //
 // 为什么要有这个：上游 `POST /api/cate` 的 total 恒为 15,189，它只暴露「目录推荐」那批；
 // 真实库存在 `GET /api/comic/<id>` 上按 id 连续可枚举到 173,494，抽样命中率 99%。
-// 也就是说站内约 17 万部，目录接口只给了 1/11。
+// 也就是说站内约 17 万部，目录接口只给了一成。
 //
 // 文件格式每行 `<id>\t<title>\t<coverKey>`：
 //   coverKey = a..i      封面在九个已知月份目录之一（20254/20255/202512/202601…）
 //            = z<月>     月份不在这九个里，但仍是 `<月>/cover/<id>.jpg`
 //            = !<后缀>   其它形态，直接是 `/en_images/` 之后的路径
 //
-// 解析后 titles 用普通数组（V8 的 sliced string 会保留父串，这是有意的：
-// 省一次 17 万次字符串拷贝），ids 用 Int32Array，封面用「每部一个字符」+ 稀疏 Map，
-// 整份索引常驻内存约 30 MB，在 Worker 128 MB 限制内。
+// 解析策略（这一版是重写过的，前两版都踩过坑）：
+//   · 不 split、不建 17 万个字符串 —— `text.split("\n")` 会在解析瞬间造出 17 万个
+//     字符串对象，加上每行再 slice 出标题，峰值内存直接撞 128 MB 上限，
+//     线上表现为随机的 `Error 1102 Worker exceeded resource limits`。
+//   · 只建四个 Int32Array（行首、标题起、标题止、id），共约 2.8 MB；
+//     标题按需 `text.slice()` 取，返回值数量级只有几十条。
+//   · 封面键也在取的时候从行里现算，不再建 17 万字符的字符串 + 3.3 万条的 Map。
+//   · 全文检索用「正则扫原串 + 二分定位行」，实测 1.7–2.5 ms；
+//     旧版是全表 `toLowerCase()` 再 `includes`，17 万次小写转换要 280 ms。
 
 export type MwFullIndex = {
+  text: string;
+  // 行首偏移，长度 count + 1（最后一项是全文长度，方便算行尾）。
+  starts: Int32Array;
+  titleStarts: Int32Array;
+  titleEnds: Int32Array;
   ids: Int32Array;
-  titles: string[];
-  // 与 titles 同序，每部一个字符：a..i 表示已知月份目录，z 表示去 coverExtra 里查。
-  coverChars: string;
-  coverExtra: Map<number, string>;
   count: number;
 };
 
@@ -26,56 +33,77 @@ export const MwFullMonths = ["20254", "20255", "202512", "202601", "202602", "20
 
 export const MwFullCdn = "https://tu.mhttu.cc";
 
+const TAB = 9;
+const LF = 10;
+
 export const parseMwFullIndex = (text: string): MwFullIndex | null => {
-  const lines = text.split("\n");
-  const ids = new Int32Array(lines.length);
-  const titles: string[] = [];
-  const chars: string[] = [];
-  const extra = new Map<number, string>();
+  const size = text.length;
+  if (!size) return null;
+  let lines = 0;
+  for (let index = 0; index < size; index += 1) if (text.charCodeAt(index) === LF) lines += 1;
+  if (text.charCodeAt(size - 1) !== LF) lines += 1;
+
+  const starts = new Int32Array(lines + 1);
+  const titleStarts = new Int32Array(lines);
+  const titleEnds = new Int32Array(lines);
+  const ids = new Int32Array(lines);
+
   let count = 0;
-  for (const line of lines) {
-    if (!line) continue;
-    const first = line.indexOf("\t");
-    if (first < 0) continue;
-    const id = Number(line.slice(0, first));
-    if (!Number.isFinite(id) || id <= 0) continue;
-    const second = line.indexOf("\t", first + 1);
-    const title = second < 0 ? line.slice(first + 1) : line.slice(first + 1, second);
-    if (!title) continue;
-    const key = second < 0 ? "" : line.slice(second + 1);
-    ids[count] = id;
-    titles.push(title);
-    if (key.length === 1) {
-      chars.push(key);
-    } else {
-      chars.push("z");
-      if (key) extra.set(count, key);
+  let lineStart = 0;
+  for (let index = 0; index <= size; index += 1) {
+    if (index !== size && text.charCodeAt(index) !== LF) continue;
+    if (index > lineStart) {
+      // 行格式固定三段，第一段 id、第二段标题、第三段封面键。
+      let first = lineStart;
+      while (first < index && text.charCodeAt(first) !== TAB) first += 1;
+      const id = Number(text.slice(lineStart, first));
+      if (id > 0) {
+        let titleEnd = first + 1;
+        while (titleEnd < index && text.charCodeAt(titleEnd) !== TAB) titleEnd += 1;
+        if (titleEnd > first + 1) {
+          starts[count] = lineStart;
+          ids[count] = id;
+          titleStarts[count] = first + 1;
+          titleEnds[count] = titleEnd;
+          count += 1;
+        }
+      }
     }
-    count += 1;
+    lineStart = index + 1;
   }
   if (!count) return null;
-  return { ids: ids.subarray(0, count), titles, coverChars: chars.join(""), coverExtra: extra, count };
+  starts[count] = size;
+  return { text, starts, titleStarts, titleEnds, ids, count };
+};
+
+// 标题按需切片：sliced string 会保留父串，这里是有意的（父串本来就常驻）。
+export const mwFullTitle = (index: MwFullIndex, position: number): string =>
+  position < 0 || position >= index.count ? "" : index.text.slice(index.titleStarts[position], index.titleEnds[position]);
+
+const coverKeyAt = (index: MwFullIndex, position: number): string => {
+  const from = index.titleEnds[position] + 1;
+  const to = index.starts[position + 1] ?? index.text.length;
+  return from >= to ? "" : index.text.slice(from, to);
 };
 
 // 把 coverKey 还原成上游图片地址；非标准形态直接返回存档路径。
 export const mwFullCoverUrl = (index: MwFullIndex, position: number): string => {
   const id = index.ids[position];
-  if (!id) return "";
-  const char = index.coverChars[position] ?? "z";
-  const monthIndex = char.charCodeAt(0) - 97;
-  if (monthIndex >= 0 && monthIndex < MwFullMonths.length) {
-    return `${MwFullCdn}/en_images/${MwFullMonths[monthIndex]}/cover/${id}.jpg`;
+  if (!id || position < 0 || position >= index.count) return "";
+  const key = coverKeyAt(index, position);
+  if (!key) return "";
+  if (key.length === 1) {
+    const month = MwFullMonths[key.charCodeAt(0) - 97];
+    return month ? `${MwFullCdn}/en_images/${month}/cover/${id}.jpg` : "";
   }
-  const stored = index.coverExtra.get(position);
-  if (!stored) return "";
-  if (stored.startsWith("z")) return `${MwFullCdn}/en_images/${stored.slice(1)}/cover/${id}.jpg`;
-  if (stored.startsWith("!")) return `${MwFullCdn}/en_images/${stored.slice(1)}`;
+  if (key.startsWith("z")) return `${MwFullCdn}/en_images/${key.slice(1)}/cover/${id}.jpg`;
+  if (key.startsWith("!")) return `${MwFullCdn}/en_images/${key.slice(1)}`;
   return "";
 };
 
 // 标签倒排（scripts/sync-manwa-full.mjs 同时生成 public/manwa-tags.txt）。
 // 一行一个标签：`<标签>\t<id,id,...>`，id 升序。只覆盖 UI 暴露的 13 个标签，
-// 约 280 KB —— 目录快照只有 1.5 万部，按它筛标签会漏掉 9 成的长尾作品。
+// 约 280 KB —— 目录快照只有 1.5 万部，按它筛标签会漏掉九成的长尾作品。
 export const parseMwTagIndex = (text: string): Map<string, Int32Array> => {
   const result = new Map<string, Int32Array>();
   for (const line of text.split("\n")) {
@@ -109,4 +137,70 @@ export const mwFullPosition = (index: MwFullIndex, id: number): number => {
     else high = mid - 1;
   }
   return -1;
+};
+
+// 字符偏移 → 行号。starts 是升序的行首表，二分即可。
+export const mwFullLineAt = (index: MwFullIndex, offset: number): number => {
+  let low = 0;
+  let high = index.count - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (offset < index.starts[mid]!) high = mid - 1;
+    else if (offset >= index.starts[mid + 1]!) low = mid + 1;
+    else return mid;
+  }
+  return -1;
+};
+
+export const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// 汉字判定：只认 BMP 里的 CJK 段，够用（漫蛙标题没有扩展区生僻字）。
+export const isCjkCode = (code: number): boolean => (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff);
+
+// 同字异序扫描。`charOverlap` 的朴素写法要建 Map 或做数组 filter，
+// 17 万条 × 每条几十字下来是几百毫秒；这里用一个 65536 槽的时间戳表：
+// 每扫一条标题就把出现过的汉字打上当前代数，再回看查询字是否都被打上。
+// 不去重（重复字会重复计），但作为「排序参考」足够，实测整轮 4–7 ms。
+export const anagramScan = (
+  index: MwFullIndex,
+  query: string,
+  threshold: number,
+  visit: (position: number, overlap: number) => void,
+): void => {
+  const codes: number[] = [];
+  for (const char of query) {
+    const code = char.codePointAt(0) ?? 0;
+    if (isCjkCode(code)) codes.push(code);
+  }
+  const length = codes.length;
+  // 少于 3 个汉字时这个信号毫无区分度：搜「龙珠」会把所有带「龙」「珠」的标题都算成
+  // 100% 重合（`龙珠超`、`水龙珠的传说`），反而把正传挤下去。
+  if (length < 3) return;
+  const stamps = new Int32Array(0x10000);
+  let generation = 0;
+  const { text, titleStarts, titleEnds, count } = index;
+  for (let position = 0; position < count; position += 1) {
+    const from = titleStarts[position]!;
+    const to = titleEnds[position]!;
+    // 同字异序必然等长，差两个字以上不可能是同一个书名。
+    if (Math.abs(to - from - length) > 2) continue;
+    generation += 1;
+    let titleCjk = 0;
+    for (let index2 = from; index2 < to; index2 += 1) {
+      const code = text.charCodeAt(index2);
+      if (isCjkCode(code)) {
+        stamps[code] = generation;
+        titleCjk += 1;
+      }
+    }
+    if (!titleCjk) continue;
+    // 分母取「查询字数」与「标题汉字数」的较大者。早前只用查询字数当分母，
+    // 于是「Re:从零开始」（汉字部分只有 4 字）能 100% 命中「从零开始做男友」，
+    // 把真正的《Re:从零开始的异世界生活》挤到后面 —— 那是包含关系，不是异序。
+    const denominator = titleCjk > length ? titleCjk : length;
+    let hit = 0;
+    for (let index2 = 0; index2 < length; index2 += 1) if (stamps[codes[index2]!] === generation) hit += 1;
+    const overlap = hit / denominator;
+    if (overlap >= threshold) visit(position, overlap);
+  }
 };

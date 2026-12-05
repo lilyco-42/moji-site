@@ -5,7 +5,17 @@ import { deriveKey } from "altcha-lib/algorithms/sha";
 import { memoGet, memoOnce, memoSet } from "./_lib/memo";
 import { withEdgeCache } from "./_lib/edge";
 import { fetchWithRetry, isFailure } from "./_lib/upstream";
-import { mwFullCoverUrl, mwFullPosition, parseMwFullIndex, parseMwTagIndex, type MwFullIndex } from "./_lib/manwa-full";
+import {
+  anagramScan,
+  escapeRegExp,
+  mwFullCoverUrl,
+  mwFullLineAt,
+  mwFullPosition,
+  mwFullTitle,
+  parseMwFullIndex,
+  parseMwTagIndex,
+  type MwFullIndex,
+} from "./_lib/manwa-full";
 import {
   CATALOG_CACHE_SECONDS,
   FIND_CHAPTER_BUDGET,
@@ -115,6 +125,25 @@ const QUERY_ALIASES: Record<string, string> = {
   "辉夜大小姐": "kaguya-sama",
   "輝夜大小姐": "kaguya-sama",
   "排球少年": "haikyu",
+  // 漫蛙上只有分篇/同人/图集的作品：先去 Weeb Central 找正传（WC_FIRST 名单配套）。
+  "哆啦a梦": "doraemon",
+  "哆啦A梦": "doraemon",
+  "樱桃小丸子": "chibi maruko-chan",
+  "櫻桃小丸子": "chibi maruko-chan",
+  "数码宝贝": "digimon",
+  "數碼寶貝": "digimon",
+  "数码暴龙": "digimon",
+  "數碼暴龍": "digimon",
+  "宠物小精灵": "pokemon adventures",
+  "寵物小精靈": "pokemon adventures",
+  "神奇宝贝": "pokemon adventures",
+  "神奇寶貝": "pokemon adventures",
+  "高达": "mobile suit gundam",
+  "高達": "mobile suit gundam",
+  "足球小将": "captain tsubasa",
+  "足球小將": "captain tsubasa",
+  "五等分的新娘": "the quintessential quintuplets",
+  "五等分新娘": "the quintessential quintuplets",
   "约定的梦幻岛": "the promised neverland",
   "来自深渊": "made in abyss",
   "间谍过家家": "spy x family",
@@ -127,10 +156,55 @@ const QUERY_ALIASES: Record<string, string> = {
   "please don't bully me, nagatoro": "nagatoro",
   "ijiranaide, nagatoro-san": "nagatoro",
 };
+// 漫蛙侧的「同书异名」：上游用的是汉化组/台版译名，用户打的是大陆通行译名。
+// 这张表只做中文→中文的改写，查完仍走漫蛙（英文源里没有这些名字）。
+const MW_ALIASES: Record<string, string> = {
+  龙珠: "七龙珠",
+  七龍珠: "七龙珠",
+  五等分的新娘: "五等分的花嫁",
+  五等分新娘: "五等分的花嫁",
+  东京喰种: "东京食尸鬼",
+  東京喰種: "东京食尸鬼",
+  "re:从零开始": "Re:从零开始的异世界生活",
+  "re：从零开始": "Re:从零开始的异世界生活",
+  从零开始的异世界生活: "Re:从零开始的异世界生活",
+  排球少年: "排球少年！！",
+  哆啦a梦: "哆啦A梦",
+};
+
+// 这些作品漫蛙上**只有**分篇/同人/图集，正传只在 Weeb Central 有。
+// 实测依据见 docs/media-and-deploy.md「中文标题解析」：逐条打过上游搜索，
+// 前 10 条里没有任何一条是正传。这类必须先去英文源，查不到再回漫蛙兜底。
+const WC_FIRST = new Set([
+  "刀剑神域",
+  "刀劍神域",
+  "哆啦a梦",
+  "哆啦A梦",
+  "樱桃小丸子",
+  "櫻桃小丸子",
+  "数码宝贝",
+  "數碼寶貝",
+  "数码暴龙",
+  "數碼暴龍",
+  "宠物小精灵",
+  "寵物小精靈",
+  "神奇宝贝",
+  "神奇寶貝",
+  "高达",
+  "高達",
+  "足球小将",
+  "足球小將",
+]);
+
 const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
   const mapped = QUERY_ALIASES[trimmed] ?? QUERY_ALIASES[trimmed.toLowerCase()];
   return mapped ?? trimmed;
+};
+
+const manwaQuery = (query: string): string => {
+  const trimmed = query.trim();
+  return MW_ALIASES[trimmed] ?? MW_ALIASES[trimmed.toLowerCase()] ?? trimmed;
 };
 
 type SeriesRow = {
@@ -451,40 +525,73 @@ const mwTagIndex = async (context: Context): Promise<Map<string, Int32Array> | n
   });
 
 // 全量索引上的打分：与 mwLocalSearch 同一套规则，只是数据源换成 17 万部、没有作者字段。
+//
+// 实现要点（前两版都在这里翻过车）：
+//   · 上一版逐行 `title.toLowerCase()` 再 `includes`，17 万次小写转换实测 280 ms，
+//     叠加在 `/search` 的多路并行里会把 isolate 的 CPU 顶穿，线上表现为随机
+//     `Error 1102 Worker exceeded resource limits`。这一版改成「正则扫原串 +
+//     二分定位行」：`indexOf`/正则都是原生实现，实测 1.7–2.5 ms。
+//   · 同字异序不能靠逐行 `charOverlap`（4 万条候选 × Map 构造 = 55 ms），
+//     改成 `anagramScan` 的时间戳表，整轮 4–7 ms。
+//   · 命中数上限 2000：宽泛词（`a`、`的`）能匹配上万行，堆进数组再排序就是自找 503。
+const FULL_MATCH_CAP = 2_000;
+
 const mwFullSearch = async (context: Context, query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim();
   if (needle.length < 2) return [];
   const index = await mwFullIndex(context);
   if (!index) return [];
-  const cjk = hasCjk(query);
-  const scored: { position: number; score: number; title: string }[] = [];
-  for (let position = 0; position < index.count; position += 1) {
-    const title = index.titles[position];
-    if (!title) continue;
-    const lowered = title.toLowerCase();
-    let score = 9;
-    if (lowered === needle) score = 0;
-    else if (lowered.startsWith(needle)) score = 1;
-    else if (lowered.includes(needle)) score = 2;
-    // 同字异序 / 高重合度只在长度接近时才算：同字异序必然等长，差四个字以上
-    // 不可能是同一个书名。这一层守卫把 17 万次多重集比较砍掉 99%，
-    // 整轮扫描从 280 ms 降到 20 ms。
-    else if (cjk && Math.abs(title.length - query.length) <= 4) {
-      const overlap = charOverlap(query, title);
-      if (overlap >= 0.999) score = 1;
-      else if (overlap >= 0.75) score = 3;
-    }
-    if (score >= 9) continue;
-    if (DERIVATIVE.test(title) && lowered !== needle) score += 2;
-    score += noisePenalty(query, title);
-    if (score < 9) scored.push({ position, score, title });
+  const lowered = needle.toLowerCase();
+  const scored = new Map<number, { position: number; score: number; title: string }>();
+  const consider = (position: number, score: number) => {
+    if (position < 0) return;
+    const title = mwFullTitle(index, position);
+    if (!title) return;
+    const previous = scored.get(position);
+    if (previous && previous.score <= score) return;
+    scored.set(position, { position, score, title });
+  };
+
+  // 一、字面命中：exact 0 / 前缀 1 / 包含 2。
+  // 用正则而不是 indexOf 是因为要大小写不敏感又不想复制一份 8 MB 的小写串。
+  const pattern = new RegExp(escapeRegExp(needle), "gi");
+  let match: RegExpExecArray | null;
+  let seen = 0;
+  while ((match = pattern.exec(index.text)) !== null) {
+    if (seen++ >= FULL_MATCH_CAP) break;
+    const offset = match.index;
+    const position = mwFullLineAt(index, offset);
+    if (position < 0) continue;
+    // 命中点必须落在标题字段里：`/en_images/20254/cover/…` 里的数字与月份不该被算作命中。
+    if (offset < index.titleStarts[position]! || offset >= index.titleEnds[position]!) continue;
+    const title = index.text.slice(index.titleStarts[position]!, index.titleEnds[position]!);
+    const titleLower = title.toLowerCase();
+    const score = titleLower === lowered ? 0 : titleLower.startsWith(lowered) ? 1 : 2;
+    consider(position, score);
+  }
+
+  // 二、同字异序：只在含汉字时做，0.999 以上算同名（`欺妻复欺妻` → `欺妻复妻欺`）。
+  if (hasCjk(needle)) {
+    anagramScan(index, needle, 0.75, (position, overlap) => {
+      if (scored.size >= FULL_MATCH_CAP) return;
+      consider(position, overlap >= 0.999 ? 1 : 3);
+    });
+  }
+
+  const rows: { position: number; score: number; title: string }[] = [];
+  for (const item of scored.values()) {
+    let score = item.score;
+    const isExact = item.title.toLowerCase() === lowered;
+    if (!isExact && DERIVATIVE.test(item.title)) score += 2;
+    score += noisePenalty(needle, item.title);
+    if (score < 9) rows.push({ ...item, score });
   }
   // 同分优先标题长度接近查询的：搜「灌篮高手」时正传排在「全国大赛篇」前面。
-  const gap = (title: string) => Math.abs(title.length - query.length);
-  scored.sort((a, b) => a.score - b.score || gap(a.title) - gap(b.title) || index.ids[a.position] - index.ids[b.position]);
-  return scored.slice(0, limit).map(({ position, title }) =>
+  const gap = (title: string) => Math.abs(title.length - needle.length);
+  rows.sort((a, b) => a.score - b.score || gap(a.title) - gap(b.title) || index.ids[a.position]! - index.ids[b.position]!);
+  return rows.slice(0, limit).map(({ position, title }) =>
     row({
-      id: MW_PREFIX + index.ids[position],
+      id: MW_PREFIX + index.ids[position]!,
       title,
       year: 0,
       popularity: 0,
@@ -1699,49 +1806,54 @@ app.get("/md/find", async (context) => {
   // 查不到再继续走 Weeb Central，两者互不阻塞。
   // 拉丁标题也问一遍，但门槛更高（只认完全同名/前缀）：漫蛙有大量英文标题的
   // 同人短篇（`Parasitize`、`Frieren` 之类），只靠 Weeb Central 会漏掉它们。
-  const wantManwa = hasCjk(title) || title.trim().length >= 3;
-  if (wantManwa) {
+  //
+  // 但有一类例外：漫蛙上**只有**分篇/同人/图集的作品（《刀剑神域》《哆啦A梦》…），
+  // 先问漫蛙只会拿到「圣母圣咏篇 15 话」「哆啦A梦S历险记 12 话」这种残篇。
+  // 这类先去 Weeb Central 拿正传，真拿不到再回漫蛙兜底。名单见 WC_FIRST。
+  const wcFirst = WC_FIRST.has(title) || WC_FIRST.has(title.toLowerCase());
+  const tryManwa = async (): Promise<Response | null> => {
+    const mwTitle = manwaQuery(title);
     // 先查本地索引（全量 17 万部 + 目录快照 15,189 部，0 网络开销、上游抖动也不受影响），
     // 再用上游结果补足。只靠上游的话，漫蛙接口一慢，作品页就整段空白。
     const [fullRows, local] = await Promise.all([
-      mwFullSearch(context, title, 4).catch(() => []),
-      mwLocalSearch(context, title, 3).catch(() => []),
+      mwFullSearch(context, mwTitle, 4).catch(() => []),
+      mwLocalSearch(context, mwTitle, 3).catch(() => []),
     ]);
     const localHits: { id: number; title: string; score: number }[] = [...fullRows, ...local].map((entry) => ({
       id: Number(entry[0].slice(MW_PREFIX.length)),
       title: entry[1],
       // 用与上游同一套打分，approx 标注才对得上；本地顺序已按相关度排好。
-      score: mwScore(title, entry[1]),
+      score: mwScore(mwTitle, entry[1]),
     }));
-    const hits = await mwSearch(title).catch(() => []);
+    const hits = await mwSearch(mwTitle).catch(() => []);
     const ranked = hits
-      .map((hit, order) => ({ hit, order, score: mwScore(title, hit.title) }))
+      .map((hit, order) => ({ hit, order, score: mwScore(mwTitle, hit.title) }))
       .filter((item) => item.score < 9)
       .sort((a, b) => a.score - b.score || b.hit.hits - a.hit.hits || a.order - b.order)
       .map(({ hit, score }) => ({ id: hit.id, title: hit.title, score }));
     const seenLocal = new Set(localHits.map((item) => item.id));
     // 查询里没写「原画集/同人/汉化」这类词时，衍生条目一律不作为正传候选：
     // 搜「我的英雄学院」命中一本 H 同人本比给不出结果更糟。
-    const wantsDerivative = DERIVATIVE.test(title);
+    const wantsDerivative = DERIVATIVE.test(mwTitle);
     // 「像正传」的判定：标题等于/紧接查询词，且没有比查询长太多。
     // 漫蛙同人本的标题长这样：「[5t5汉化][Accel Art] 恶堕变形记-丽日御茶子（我的英雄学院）」，
     // 包含查询词但明显是衍生作 —— 这类必须丢掉，否则用户点进去看到的是一本 H 同人。
     const likeMain = (candidate: string) => {
       const value = candidate.trim();
-      const exact = value === title;
+      const exact = value === mwTitle;
       // 正传经常是「查询词 + 副标题」（辉夜大小姐想让我告白 -天才们的恋爱头脑战-），
       // 前缀匹配因此不限长度；靠 exact > 前缀 > 包含 的打分把正传排到前面。
-      const prefix = value.startsWith(title);
-      const contained = value.includes(title) && value.length <= title.length + 6 && !/[\[【(（]/.test(value);
+      const prefix = value.startsWith(mwTitle);
+      const contained = value.includes(mwTitle) && value.length <= mwTitle.length + 6 && !/[\[【(（]/.test(value);
       // 同字异序也要留：「欺妻复欺妻」→「欺妻复妻欺」是同一部，字序被改过。
-      const reordered = charOverlap(title, value) >= 0.999 && value.length <= title.length + 2;
+      const reordered = charOverlap(mwTitle, value) >= 0.999 && value.length <= mwTitle.length + 2;
       return exact || prefix || contained || reordered;
     };
     const keep = (candidate: string) => DERIVATIVE.test(candidate) === wantsDerivative && likeMain(candidate);
     // 拉丁标题的「近似」没有中文那么可靠：漫蛙上「Naruto」会命中一堆英文名同人短篇，
     // 而 Weeb Central 上《Naruto》有 701 话。所以拉丁标题只认完全同名，其余交给英文源。
     const merged = [...localHits, ...ranked.filter((item) => !seenLocal.has(item.id))].filter((item) =>
-      keep(item.title) && (hasCjk(title) || item.score === 0),
+      keep(item.title) && (hasCjk(mwTitle) || item.score === 0),
     );
     // 前 3 名并行探章节表：正传通常几百话，画集只有 1 话，章节数是判断「是不是正传」
     // 最可靠的信号（漫蛙没有 volumes 字段，标题又常被汉化组改写）。
@@ -1765,10 +1877,24 @@ app.get("/md/find", async (context) => {
         total: chapters.length,
       });
     }
+    return null;
+  };
+  if (!wcFirst) {
+    const found = await tryManwa();
+    if (found) return found;
   }
-  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
+  // 变音符号要先折叠再比：上游写「Pokémon Adventures」「Bungō Stray Dogs」，
+  // 直接按 [^a-z0-9] 过滤会把 é/ō 整个删掉，变成 "pokmonadventures" 永远对不上。
+  const normalize = (value: string) =>
+    value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
   const tokens = (value: string) =>
     value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .split(/[^a-z0-9\u4e00-\u9fff]+/)
       .filter((word) => word.length >= 2);
@@ -1885,7 +2011,12 @@ app.get("/md/find", async (context) => {
       total: best.chapters.length,
     });
   }
-  // 兜底：MangaDex
+  // 兜底：MangaDex。走到这里说明漫蛙和 Weeb Central 都没有，
+  // 对 WC_FIRST 里的作品先补一次漫蛙（英文源也没收录时至少给个能看的分篇）。
+  if (wcFirst) {
+    const fallback = await tryManwa();
+    if (fallback) return fallback;
+  }
   const mangaId = await resolveManga(id, title);
   if (!mangaId) return context.json({ error: "not found", mangaId: null }, 404);
   const chapters = await chapterFeed(mangaId);
@@ -1969,7 +2100,7 @@ const mwCatalog = async (context: Context) => {
           items.push(
             row({
               id: MW_PREFIX + id,
-              title: index.titles[position] ?? "",
+              title: mwFullTitle(index, position),
               year: 0,
               popularity: 0,
               cover: mwCoverProxy(mwFullCoverUrl(index, position)),
@@ -1989,8 +2120,8 @@ const mwCatalog = async (context: Context) => {
       if (position < 0) break;
       items.push(
         row({
-          id: MW_PREFIX + index.ids[position],
-          title: index.titles[position],
+          id: MW_PREFIX + index.ids[position]!,
+          title: mwFullTitle(index, position),
           year: 0,
           popularity: 0,
           cover: mwCoverProxy(mwFullCoverUrl(index, position)),
