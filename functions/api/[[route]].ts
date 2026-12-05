@@ -1,3 +1,5 @@
+import queryAliases from "../../shared/search-aliases.json" with { type: "json" };
+import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { type: "json" };
 import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
 import { coverIdentifier, kitsuCover, mangaDexArtwork, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
@@ -110,69 +112,7 @@ const STOP_TOKENS = new Set([
   "teacher", "theater", "tonight", "treasure", "twilight", "vampire", "version", "winter", "without", "wonder",
   "world", "yellow",
 ]);
-const QUERY_ALIASES: Record<string, string> = {
-  "进击的巨人": "attack on titan",
-  "进击的巨人 attack on titan": "attack on titan",
-  "葬送的芙莉莲": "frieren",
-  "芙莉莲": "frieren",
-  "葬送のフリーレン": "frieren",
-  "海贼王": "one piece",
-  "航海王": "one piece",
-  "ONE PIECE": "one piece",
-  "咒术回战": "jujutsu kaisen",
-  "鬼灭之刃": "demon slayer",
-  "火影忍者": "naruto",
-  "名侦探柯南": "detective conan",
-  "柯南": "conan",
-  "电锯人": "chainsaw man",
-  "链锯人": "chainsaw man",
-  "一拳超人": "one punch man",
-  "东京喰种": "tokyo ghoul",
-  "东京食尸鬼": "tokyo ghoul",
-  "刀剑神域": "sword art online",
-  "黑色五叶草": "black clover",
-  "博人传": "boruto",
-  // 漫蛙上这些标题只有同人本/原画集，正传得回落到 Weeb Central 的英文名。
-  "我的英雄学院": "my hero academia",
-  "我的英雄學院": "my hero academia",
-  "钢之炼金术师": "fullmetal alchemist",
-  "鋼之鍊金術師": "fullmetal alchemist",
-  "灌篮高手": "slam dunk",
-  "灌籃高手": "slam dunk",
-  "辉夜大小姐": "kaguya-sama",
-  "輝夜大小姐": "kaguya-sama",
-  "排球少年": "haikyu",
-  // 漫蛙上只有分篇/同人/图集的作品：先去 Weeb Central 找正传（WC_FIRST 名单配套）。
-  "哆啦a梦": "doraemon",
-  "哆啦A梦": "doraemon",
-  "樱桃小丸子": "chibi maruko-chan",
-  "櫻桃小丸子": "chibi maruko-chan",
-  "数码宝贝": "digimon",
-  "數碼寶貝": "digimon",
-  "数码暴龙": "digimon",
-  "數碼暴龍": "digimon",
-  "宠物小精灵": "pokemon adventures",
-  "寵物小精靈": "pokemon adventures",
-  "神奇宝贝": "pokemon adventures",
-  "神奇寶貝": "pokemon adventures",
-  "高达": "mobile suit gundam",
-  "高達": "mobile suit gundam",
-  "足球小将": "captain tsubasa",
-  "足球小將": "captain tsubasa",
-  "五等分的新娘": "the quintessential quintuplets",
-  "五等分新娘": "the quintessential quintuplets",
-  "约定的梦幻岛": "the promised neverland",
-  "来自深渊": "made in abyss",
-  "间谍过家家": "spy x family",
-  // 英文译名与上游写法不一致、又没有共同词的作品，直接给一条人工映射。
-  // （"I sold my life for ten thousand yen per year." 的英文版名是 Three Days of Happiness）
-  "i sold my life for ten thousand yen per year.": "three days of happiness",
-  "i sold my life for ten thousand yen per year": "three days of happiness",
-  "jumyou wo kaitotte moratta ichinen ni tsuki ichimanen de": "three days of happiness",
-  "three days of happiness": "three days of happiness",
-  "please don't bully me, nagatoro": "nagatoro",
-  "ijiranaide, nagatoro-san": "nagatoro",
-};
+
 // 漫蛙侧的「同书异名」：上游用的是汉化组/台版译名，用户打的是大陆通行译名。
 // 这张表只做中文→中文的改写，查完仍走漫蛙（英文源里没有这些名字）。
 const MW_ALIASES: Record<string, string> = {
@@ -214,7 +154,9 @@ const WC_FIRST = new Set([
 
 const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
-  const mapped = QUERY_ALIASES[trimmed] ?? QUERY_ALIASES[trimmed.toLowerCase()];
+  const aliases: Record<string,string> = queryAliases;
+  const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
+  const mapped = Object.hasOwn(aliases,key) ? aliases[key] : undefined;
   return mapped ?? trimmed;
 };
 
@@ -396,6 +338,11 @@ const mergeRows = (groups: Row[][], limit: number, query = ""): Row[] => {
     .map((item) => item.row);
 };
 
+const markSearchPartial = (context: Context) => {
+  context.header("cache-control", "no-store");
+  context.header("x-moji-search-partial", "1");
+};
+
 const assetSearch = async (context: Context, query: string, limit: number): Promise<AssetEntry[]> => {
   const needle = query.toLowerCase();
   const home = bucketOf(query);
@@ -404,6 +351,7 @@ const assetSearch = async (context: Context, query: string, limit: number): Prom
     assetJson<{ items: AssetEntry[] }>(context, "/search/" + home + ".json"),
     ...tokens.slice(0, 3).map((token) => assetJson<Record<string, [string, number][]>>(context, "/search/words/" + token[0] + ".json")),
   ]);
+  if (homeShard === null || wordIndexes.some(index=>index === null)) markSearchPartial(context);
   const counted = new Map<string, number>();
   tokens.forEach((token, index) => {
     const table = wordIndexes[index];
@@ -428,6 +376,7 @@ const assetSearch = async (context: Context, query: string, limit: number): Prom
     Promise.resolve(homeShard),
     ...extraBuckets.map((bucket) => assetJson<{ items: AssetEntry[] }>(context, "/search/" + bucket + ".json")),
   ]);
+  if (loaded.some(shard=>shard === null)) markSearchPartial(context);
   const byBucket = new Map<string, AssetEntry[]>();
   byBucket.set(home, loaded[0]?.items ?? []);
   extraBuckets.forEach((bucket, index) => byBucket.set(bucket, loaded[index + 1]?.items ?? []));
@@ -701,11 +650,15 @@ app.get("/search", (context) => {
   // 同一个查询 2 分钟内结果稳定：命中边缘缓存后不再回源、不再查 D1、不再解分片。
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
-  return withEdgeCache(context.req.url, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
+  const key = new URL("/api/search",context.req.url);
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "2" }).toString();
+  return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
 const search = async (context: Context, raw: string, limit: number, complete: boolean) => {
   const query = canonicalQuery(raw);
+  const aliases = aliasCatalogue as unknown as Record<string, Row[]>;
+  const pinned = Object.hasOwn(aliases,query.toLowerCase()) ? aliases[query.toLowerCase()] ?? [] : [];
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
   // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。
@@ -728,8 +681,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       ? await quickLive : {ready:true as const,value:await live};
     const remote = result.ready ? result.value : [];
     if (!result.ready) {
-      context.header("cache-control", "no-store");
-      context.header("x-moji-search-partial", "1");
+      markSearchPartial(context);
     }
         const merged = keepSearchCovers([...full, ...local, ...remote]);
         // 上游搜索是「相关度 + 热度」，正传常被画集/同人挤到后面（搜「灌篮高手」时
@@ -757,14 +709,14 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       api.headers,
     );
     if (items) {
-      const mw = await mergeLive(items.map(row));
-      const merged = keepSearchCovers([...mw, ...items.map(row)]);
-      return context.json({ items: merged.slice(0, limit), mode: "rpc", backend: "postgres" });
+      const local = keepSearchCovers([...items.map(row), ...pinned]);
+      const mw = await mergeLive(local);
+      return context.json({ items: mergeRows([mw, local], limit, raw), mode: "rpc", backend: "postgres" });
     }
   }
   const safe = escape(query.toLowerCase());
   if (dbDown()) {
-    const items = await assetSearch(context, query, limit);
+    const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
     const mw = await mergeLive(items);
     return context.json({
       items: mergeRows([mw, items], limit, raw),
@@ -812,17 +764,18 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       contains.results.map(row).forEach(push);
       mode = "prefix+contains";
     }
-    const mw = await mergeLive(items);
+    const local = keepSearchCovers([...items, ...pinned]);
+    const mw = await mergeLive(local);
     // 与静态分支一致：按标题贴合度重排，别让漫蛙组整组压在正传前面。
     return context.json({
-      items: mergeRows([mw, items], limit, raw),
+      items: mergeRows([mw, local], limit, raw),
       mode: mw.length ? mode + "+manwa" : mode,
       backend: "d1",
     });
   } catch (error) {
     // D1 日读额度打满时改用 Pages 自带的 /search 分片 + 词索引，检索能力基本不降级。
     tripDb(String(error));
-    const items = await assetSearch(context, query, limit);
+    const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
     const mw = await mergeLive(items);
     return context.json({ items: mergeRows([mw, items], limit, raw), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }

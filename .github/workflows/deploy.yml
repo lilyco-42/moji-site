@@ -46,6 +46,7 @@ jobs:
           node scripts/test-recommend-tag-index.mjs
           node scripts/test-recommendations.mjs
           node scripts/test-search-deadline.mjs
+          node scripts/build-search-alias-catalogue.mjs --check
           node scripts/test-catalog-cover.mjs
 
       - name: Build static site

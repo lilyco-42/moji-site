@@ -1,3 +1,4 @@
+import queryAliases from "../shared/search-aliases.json" with { type: "json" };
 // 站点数据层：优先走 Pages Functions + D1（/api/*），失败时退回静态 catalog.json。
 
 export type Entry = [id: string, title: string, year: number, popularity: number, cover: string, source: string];
@@ -132,30 +133,12 @@ export function lookupEntry(id: string): Entry | undefined {
 }
 
 // 首页建议词与常见中文译名：本地兜底检索也要和 /api/search 用同一套映射。
-const QUERY_ALIASES: Record<string, string> = {
-  "进击的巨人": "attack on titan",
-  "葬送的芙莉莲": "frieren",
-  "芙莉莲": "frieren",
-  "葬送のフリーレン": "frieren",
-  "海贼王": "one piece",
-  "航海王": "one piece",
-  "咒术回战": "jujutsu kaisen",
-  "鬼灭之刃": "demon slayer",
-  "火影忍者": "naruto",
-  "名侦探柯南": "detective conan",
-  "柯南": "conan",
-  "电锯人": "chainsaw man",
-  "链锯人": "chainsaw man",
-  "一拳超人": "one punch man",
-  "东京喰种": "tokyo ghoul",
-  "东京食尸鬼": "tokyo ghoul",
-  "刀剑神域": "sword art online",
-  "黑色五叶草": "black clover",
-  "博人传": "boruto",
-};
+
 const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
-  return QUERY_ALIASES[trimmed] ?? QUERY_ALIASES[trimmed.toLowerCase()] ?? trimmed;
+  const aliases: Record<string,string> = queryAliases;
+  const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
+  return Object.hasOwn(aliases,key) ? aliases[key]! : trimmed;
 };
 
 // 与 scripts/build-search-shards.mjs 的 bucketOf 保持一致：改这里必须同步改脚本。
