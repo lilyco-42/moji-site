@@ -79,7 +79,8 @@ jobs:
           path: dist
 
       - name: Report dist
-        run: echo "dist: $(du -sh dist | cut -f1), files: $(find dist -type f | wc -l)"
+        run: |
+          echo "dist: $(du -sh dist | cut -f1), files: $(find dist -type f | wc -l)"
 
       - name: Publish to Cloudflare Pages
         env:
