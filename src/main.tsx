@@ -8,7 +8,7 @@ import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
-import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER } from "./search-covers";
+import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
 
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
@@ -734,7 +734,7 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 }
 
 function ResultArtwork({id,cover,title,eager,priority,detail=false}:{id:string;cover:string;title:string;eager:boolean;priority:boolean;detail?:boolean}){
-  const initial=knownMirroredKitsuCover(id,cover?coverUrl(cover):null);
+  const initial=cachedMangaDexThumbnail(id)??knownMirroredKitsuCover(id,cover?coverUrl(cover):null);
   const [primaryFailed,setPrimaryFailed]=useState(false);
   const [resolved,setResolved]=useState<string|null>(null);
   const [finding,setFinding]=useState(false);

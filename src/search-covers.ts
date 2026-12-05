@@ -1,9 +1,12 @@
 import {isKitsuCoverUrl,kitsuCover,kitsuCoverIdentifier,verifiedKitsuCover} from "../shared/kitsu-cover";
 import kitsuMirrorIds from "../shared/kitsu-mirror-ids.json";
+import mangaDexThumbnailIds from "../shared/mangadex-thumbnail-ids.json";
 
 const eligible=/^(?:mw-[1-9]\d{0,8}|mangadex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 export const canResolveCover=(id:string)=>eligible.test(id)||kitsuCoverIdentifier.test(id);
 const mirror=new Set(kitsuMirrorIds);
+const cachedMangaDex=new Set(mangaDexThumbnailIds);
+export const cachedMangaDexThumbnail=(id:string)=>cachedMangaDex.has(id)?"/catalog-thumbnails/"+id+".jpg":null;
 export function knownMirroredKitsuCover(workId:string,proposed:string|null):string|null{
   const id=kitsuCoverIdentifier.exec(workId)?.[1];
   const confirmed=verifiedKitsuCover(workId);

@@ -40,3 +40,13 @@ console.log("Kitsu cover resolver accepts both official tiny-poster URL forms an
 const {verifiedKitsuCover,isKitsuCoverUrl}=await import("../shared/kitsu-cover.ts");
 for(const id of [23965,14646,25543,33535,26282,25294,39544,78179])assert.equal(isKitsuCoverUrl(String(id),verifiedKitsuCover("kitsu-"+id)??""),true);
 assert.equal(verifiedKitsuCover("constructor"),undefined);
+
+const {readFile,readdir}=await import("node:fs/promises");
+const snapshotDir=new URL("../public/catalog-thumbnails/",import.meta.url);
+const thumbnailIds=JSON.parse(await readFile(new URL("../shared/mangadex-thumbnail-ids.json",import.meta.url),"utf8"));
+assert.deepEqual(thumbnailIds,(await readdir(snapshotDir)).filter(name=>name.endsWith(".jpg")).map(name=>name.slice(0,-4)).sort());
+for(const fullId of thumbnailIds){
+  assert.equal(coverIdentifier(fullId)?.source,"mangadex");
+  const jpg=await readFile(new URL(fullId+".jpg",snapshotDir));
+  assert.equal(jpg.readUInt16BE(0),0xffd8);
+}

@@ -1,5 +1,5 @@
 // Warm safe public thumbnail assets from live catalogue searches. No account data.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { coverIdentifier, mangaDexArtwork } from "../functions/api/_lib/catalog-cover.ts";
 
 if (!process.argv[2]) throw Error("Usage: node scripts/seed-mangadex-thumbnails.mjs <catalogue search> [...]");
@@ -44,4 +44,6 @@ async function pull() {
   }
 }
 await Promise.all(Array.from({length:3},pull));
+const entries=(await readdir(root)).filter(name=>name.endsWith(".jpg")&&coverIdentifier(name.slice(0,-4))?.source==="mangadex").map(name=>name.slice(0,-4)).sort();
+await writeFile(new URL("../shared/mangadex-thumbnail-ids.json",import.meta.url),JSON.stringify(entries,null,2)+"\n");
 console.log(JSON.stringify({total:ids.size,...counts}));
