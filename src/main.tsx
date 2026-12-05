@@ -795,7 +795,7 @@ const Artwork = memo(function Artwork({ src, alt, className, width = 180, height
     );
   }
   return <img src={src} alt={alt} width={width} height={height} loading={priority || eager ? "eager" : "lazy"}
-    fetchPriority={priority ? "high" : undefined} decoding="async" referrerPolicy={src.startsWith("https://uploads.mangadex.org/")?"no-referrer":undefined} className={className} onError={() => {setFailedSrc(src);onLoadFailure?.();}} />;
+    fetchPriority={priority ? "high" : undefined} decoding="async" referrerPolicy={(src.startsWith("https://uploads.mangadex.org/")||src.startsWith("https://media.kitsu.app/"))?"no-referrer":undefined} className={className} onError={() => {setFailedSrc(src);onLoadFailure?.();}} />;
 });
 
 // 漫蛙全站目录：/api/mw/catalog 无 tag 时读全量索引 public/manwa-all.txt（17.2 万部，

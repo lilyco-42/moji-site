@@ -1,5 +1,7 @@
+import {isKitsuCoverUrl,kitsuCoverIdentifier} from "../shared/kitsu-cover";
+
 const eligible=/^(?:mw-[1-9]\d{0,8}|mangadex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-export const canResolveCover=(id:string)=>eligible.test(id);
+export const canResolveCover=(id:string)=>eligible.test(id)||kitsuCoverIdentifier.test(id);
 const remembered=new Map<string,{expires:number;value:Promise<string|null>}>();
 const queue:(()=>void)[]=[];
 let active=0;
@@ -20,6 +22,8 @@ export function resolveSearchCover(id:string):Promise<string|null>{
           const j=await r.json() as {cover?:unknown};
           const c=j.cover;
           if(typeof c!=="string")return null;
+          const kitsuId=kitsuCoverIdentifier.exec(id)?.[1];
+          if(kitsuId)return isKitsuCoverUrl(kitsuId,c)?c:null;
           return /^\/api\/md\/img\/u_[a-z0-9_-]+={0,2}$/i.test(c) ||
             /^https:\/\/uploads\.mangadex\.org\/covers\/[a-f0-9-]{36}\/[a-z0-9_-]+\.(?:jpe?g|png|webp|avif)\.256\.jpg$/i.test(c) ? c:null;
         })

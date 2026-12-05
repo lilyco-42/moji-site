@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {coverIdentifier,mangaDexCover,safeManwaCover} from "../functions/api/_lib/catalog-cover.ts";
+import {coverIdentifier,kitsuCover,mangaDexCover,safeManwaCover} from "../functions/api/_lib/catalog-cover.ts";
 assert.equal(coverIdentifier("mw-0"),null);
 assert.equal(coverIdentifier("http://other.example/cover.png"),null);
 assert.deepEqual(coverIdentifier("mw-30737"),{id:"30737",source:"manwa"});
@@ -13,3 +13,24 @@ assert.equal(safeManwaCover("https://tu.mhttu.cc/en_images/202512/cover/30737.jp
 assert.equal(safeManwaCover("https://tu.mhttu.cc.other.invalid/en_images/202512/cover/30737.jpg"),false);
 assert.equal(safeManwaCover("https://tu.mhttu.cc:80/en_images/202512/cover/30737.jpg"),false);
 console.log("Cover resolver restricts IDs, trustworthy CDN origins, paths and safe ratings");
+
+const officialLegacy=(id)=>"https://media.kitsu.app/manga/poster_images/"+id+"/tiny.jpg";
+const officialHashed=(id)=>"https://media.kitsu.app/manga/"+id+"/poster_image/tiny-a377f4fb5facf713d8b27750a4d5dad6.jpeg";
+const kitsu=(id,ageRating,tiny,nsfw=false)=>({data:{id,type:"manga",attributes:{ageRating,nsfw,posterImage:{tiny}}}});
+assert.equal(coverIdentifier("kitsu-001"),null);
+assert.deepEqual(coverIdentifier("kitsu-23965"),{id:"23965",source:"kitsu"});
+for(const [id,rating,link] of [
+  ["23965","R",officialLegacy],["14646",null,officialLegacy],["25543",null,officialHashed],
+  ["33535","R",officialLegacy],["26282","R",officialLegacy],["25294",null,officialLegacy],
+  ["39544",null,officialLegacy],["78179","R",officialHashed],
+]){
+  assert.equal(kitsuCover(id,kitsu(id,rating,link(id))),link(id),id);
+}
+for(const [rating,url,nsfw] of [
+  ["R18",officialLegacy("23965"),false],["R",officialLegacy("23965"),true],[null,officialLegacy("23965"),false],
+  ["PG",officialLegacy("14646"),false],["PG",officialLegacy("23965")+"?q=1",false],
+  ["PG",officialLegacy("23965").replace("media.kitsu.app","media.kitsu.app.evil.invalid"),false],
+  ["PG",officialHashed("23965").replace("tiny-","large-"),false],
+])assert.equal(kitsuCover("23965",kitsu("23965",rating,url,nsfw)),null);
+assert.equal(kitsuCover("23965",kitsu("14646","R",officialLegacy("23965"))),null);
+console.log("Kitsu cover resolver accepts both official tiny-poster URL forms and rejects unrated unrelated/unsafe/mismatched entries");
