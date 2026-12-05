@@ -1,3 +1,5 @@
+import { metricValue } from "./_lib/anonymous-metrics";
+import { sameMojiOrigin } from "./_lib/same-origin";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
@@ -43,12 +45,38 @@ type Bindings = {
   MOJI_SOCIAL_HYPERDRIVE?: Hyperdrive;
   MOJI_SOCIAL_DB_LOCAL_DEV?: string;
   MOJI_CATALOG_DB?: D1Database;
+  MOJI_ANONYMOUS_METRICS?: { writeDataPoint(point:{indexes:string[];blobs:string[];doubles:number[]}): void };
 };
 // 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
 // Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
 type Context = HonoContext<{ Bindings: Bindings }>;
 
 const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
+
+app.post("/metrics/anonymous", async c => {
+  c.header("Cache-Control","no-store");
+  if (!sameMojiOrigin(c.req.url,c.req.header("origin"))) return c.json({ok:false},403);
+  if (!c.env.MOJI_ANONYMOUS_METRICS) return c.body(null,204);
+  if (c.req.header("sec-gpc")==="1" || c.req.header("dnt")==="1") return c.body(null,204);
+  const body = c.req.raw.body?.getReader();
+  if (!body) return c.json({ok:false},400);
+  const decoder = new TextDecoder();
+  let raw = "", size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await body.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 160) { void body.cancel(); return c.json({ok:false},413); }
+      raw += decoder.decode(value,{stream:true});
+    }
+    raw += decoder.decode();
+    const metric=metricValue(JSON.parse(raw));
+    if (!metric) return c.json({ok:false},400);
+    c.env.MOJI_ANONYMOUS_METRICS.writeDataPoint({indexes:["moji"],blobs:metric,doubles:[1]});
+    return c.body(null,204);
+  } catch { return c.json({ok:false},400); }
+});
 
 const MAX_LIMIT = 48;
 const POW_SECRET = "moji-altcha-pow-secret-2026";

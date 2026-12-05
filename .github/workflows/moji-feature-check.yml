@@ -1,0 +1,22 @@
+name: Moji feature checks
+on:
+  push:
+    branches: [feat/moji-download-staging]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  feature-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/downloads/package.test.mjs
+      - run: npx --no-install tsc --project tsconfig.functions.json --noEmit
+      - run: npm run build

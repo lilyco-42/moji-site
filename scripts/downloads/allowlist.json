@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "editions": [
+    {
+      "workId": "pepper-carrot",
+      "editionId": "pepper-carrot-cn-ep01",
+      "title": "小辣椒与萝卜头 · 第1集：飞行魔药（简体中文）",
+      "license": "CC BY 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "sourceUrl": "https://www.peppercarrot.com/cn/webcomic-sources/ep01_Potion-of-Flight.html",
+      "redistribution": "commercial-permitted",
+      "territory": "worldwide",
+      "credits": [
+        "绘画与剧情：David Revoy；简体中文翻译：Ran Zhuang。",
+        "Hereva 世界观：David Revoy（创作）、Craig Maloney（领衔维护）。",
+        "编剧：Craig Maloney、Nicolas Artance、Scribblemaniac、Valvin。",
+        "校对：Alex Gryson、CGand、Hali、Marno van der Maas、Moini、Willem Sonke。"
+      ],
+      "changes": "三张本地 Moji AVIF 阅读页（由上游渲染图转码至 1200 px 宽）；原先 24 px 高的裁切尾片未附，完整署名见本说明和作者源页。没有改写对话或图画。",
+      "files": [
+        {
+          "file": "media/pages/pepper-carrot/ep01/01.avif",
+          "sha256": "d24d1be540a26d4eca20de6cdcfd2f69e261a165dcd5582ab498b112c6c0c7da"
+        },
+        {
+          "file": "media/pages/pepper-carrot/ep01/02.avif",
+          "sha256": "000f42394264892614a070c34e57645bb59af49d9afabf5998b730aaabc76f96"
+        },
+        {
+          "file": "media/pages/pepper-carrot/ep01/03.avif",
+          "sha256": "19c2321fdb9938eb61dbe9c9877fc951ec56336b97ae06a322af7dd3fa00930f"
+        }
+      ]
+    }
+  ]
+}

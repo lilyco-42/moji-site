@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Flame, Loader2 } from "lucide-react";
+import { ChevronRight, Flame, ImageOff, Loader2 } from "lucide-react";
 import { CommunitySection } from "./Social";
 
 const PERIODS = { day: ["日榜", "24 小时"], week: ["周榜", "7 天"], year: ["年榜", "365 天"] } as const;
@@ -18,7 +18,7 @@ type Work = {
 const safeHref = (w: Work) =>
   /^#\/series\/[A-Za-z0-9%._~-]+$/.test(w.href) ? w.href : "#/series/" + encodeURIComponent(w.id);
 
-export function HotRank() {
+export function HotRank({ getCover }: { getCover: (id: string) => string | null }) {
   const [period, setPeriod] = useState<Period>("week");
   const [results, setResults] = useState<{ period: Period; items: Work[] } | null>(null);
   const [failed, setFailed] = useState<Period | null>(null);
@@ -91,11 +91,17 @@ export function HotRank() {
             </div>
           ) : current?.items.length ? (
             <ol className="space-y-0.5">
-              {current.items.map((work, index) => (
+              {current.items.map((work, index) => {
+                const cover = getCover(work.id);
+                return (
                 <li key={work.id} className="min-w-0">
                   <a href={safeHref(work)} className="row flex min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2.5 sm:gap-3">
                     <span className={"w-6 shrink-0 text-center text-[12px] tabular-nums " + (index < 3 ? "font-semibold text-ink-100" : "text-ink-400")}>
                       {index + 1}
+                    </span>
+                    <span className="relative grid h-12 w-9 shrink-0 place-items-center overflow-hidden rounded bg-white/5 text-ink-400" aria-hidden="true">
+                      <ImageOff size={14} />
+                      {cover && <img src={cover} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" onError={event => { event.currentTarget.hidden = true; }} />}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium text-ink-100" title={work.title}>{work.title}</span>
@@ -107,7 +113,8 @@ export function HotRank() {
                     <ChevronRight size={14} className="shrink-0 text-ink-400" aria-hidden="true" />
                   </a>
                 </li>
-              ))}
+                );
+              })}
             </ol>
           ) : (
             <p className="px-1 text-[13px] text-ink-400">这段时间还没有互动，去给喜欢的作品点个赞吧。</p>

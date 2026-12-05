@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AtSign, BookOpen, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, Handshake, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
@@ -12,6 +12,9 @@ import { InboxView } from "./Inbox";
 import { AliasesView } from "./Aliases";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
 import { HotRank } from "./HotRank";
+import { Downloads } from "./Downloads";
+import { AnonymousMetricsChoice, reportAnonymousView } from "./AnonymousMetrics";
+import { SponsorSlot, SupportView } from "./Support";
 import "./style.css";
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -20,6 +23,7 @@ type Route =
   | { view: "home" }
   | { view: "account" }
   | { view: "rank" }
+  | { view: "support" }
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
@@ -32,6 +36,7 @@ function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#[/]?/, String()).split("/").filter(Boolean);
   if (parts[0] === "account") return { view: "account" };
   if (parts[0] === "rank") return { view: "rank" };
+  if (parts[0] === "support") return { view: "support" };
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
@@ -64,6 +69,7 @@ export function App() {
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
   const account = useSocialAccount();
+  useEffect(() => { reportAnonymousView(route.view); }, [route]);
 
   useEffect(() => {
     const onHash = () => {
@@ -245,7 +251,11 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "home" && <SponsorSlot placement="home" />}
+          {route.view === "account" ? <AccountView account={account} /> : route.view === "rank" ? <HotRank getCover={(id) => {
+              const cached = lookupEntry(id)?.[4];
+              return readableById.get(id)?.cover ?? (cached ? coverUrl(cached) : null);
+            }} /> : route.view === "support" ? <><SupportView /><div className="mx-auto max-w-2xl px-4 pb-8"><AnonymousMetricsChoice /></div></> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}
@@ -375,8 +385,9 @@ function Rail({
           >
             <Library size={15} /> 漫蛙全站
           </button>
-          <a href="#/rank" className="mt-1 block rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10">热度榜</a>
-          <a href="#/account" className="block rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10">我的收藏 / 登录</a>
+          <a href="#/rank" className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
+          <a href="#/account" className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-100 hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏 / 登录</a>
+          <a href="#/support" className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 hover:bg-white/10"><Handshake size={15} aria-hidden="true" />商务合作</a>
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -1061,6 +1072,8 @@ function SeriesView({
         </div>
       )}
 
+      <Downloads id={id} />
+      <SponsorSlot placement="work" />
       <WorkSocial id={id} user={user} />
 
       {series && (
