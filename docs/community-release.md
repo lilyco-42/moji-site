@@ -25,3 +25,5 @@ npx --no-install wrangler pages dev dist
 3. 先发布到预览分支，检查 `/api/social/health` 返回 `{"ok":true,"backend":"postgres"}`，用测试账号试注册、收藏和榜单，再切正式。现有本机预览数据不迁移。
 
 已用本机真实 PostgreSQL 16 + Wrangler Pages/workerd 实测：注册、会话、重复点赞去重、收藏、评论与日/周/年排行、退出均通过。测试的目录 D1 未灌数据；作品通过自动生成的静态索引找到。托管 Supabase 的连通性须在目标项目配置后单独验收。
+
+如果本机 Wrangler 已登录、目标 Supabase 项目尚未创建专用角色，可在 CachyOS 运行 `bash scripts/connect-community-supabase.sh`，在终端隐藏输入连接串。脚本应用私有 schema、生成单独密码、验证专用角色并把连接串直接写入部署密钥；不发布正式站，不把密码发到聊天。已有角色或密钥默认不覆盖。
