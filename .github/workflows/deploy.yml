@@ -43,6 +43,7 @@ jobs:
           node scripts/test-recommend-rank.mjs
           node scripts/test-recommendations.mjs
           node scripts/test-search-deadline.mjs
+          node scripts/test-catalog-cover.mjs
 
       - name: Build static site
         run: npm run build

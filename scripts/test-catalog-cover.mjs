@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import {coverIdentifier,mangaDexCover,safeManwaCover} from "../functions/api/_lib/catalog-cover.ts";
+assert.equal(coverIdentifier("mw-0"),null);
+assert.equal(coverIdentifier("http://other.example/cover.png"),null);
+assert.deepEqual(coverIdentifier("mw-30737"),{id:"30737",source:"manwa"});
+const id="06539daf-e44b-4a06-9793-dc9f6ba8dd55", name="safe-cover.jpg";
+const fixture=(contentRating,fileName)=>({data:{id,attributes:{contentRating},relationships:[{type:"cover_art",attributes:{fileName}}]}});
+assert.equal(mangaDexCover(id,fixture("safe",name)),"https://uploads.mangadex.org/covers/"+id+"/"+name+".256.jpg");
+assert.equal(mangaDexCover(id,fixture("safe","../unknown.jpg")),null);
+assert.equal(mangaDexCover(id,fixture("erotica",name)),null);
+assert.equal(mangaDexCover("11111111-1111-1111-1111-111111111111",fixture("safe",name)),null);
+assert.equal(safeManwaCover("https://tu.mhttu.cc/en_images/202512/cover/30737.jpg"),true);
+assert.equal(safeManwaCover("https://tu.mhttu.cc.other.invalid/en_images/202512/cover/30737.jpg"),false);
+assert.equal(safeManwaCover("https://tu.mhttu.cc:80/en_images/202512/cover/30737.jpg"),false);
+console.log("Cover resolver restricts IDs, trustworthy CDN origins, paths and safe ratings");

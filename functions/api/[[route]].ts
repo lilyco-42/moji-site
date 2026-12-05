@@ -1,3 +1,4 @@
+import { coverIdentifier, mangaDexCover, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
@@ -1655,6 +1656,29 @@ const mwImages = async (chapterId: string): Promise<string[]> => {
 const mwCdn = (url: string): string =>
   url.replace(/^https:\/\/(52\.128\.238\.250:5367|38\.246\.114\.12:8067|tu\.mwzu\.cc)\//, "https://tu.mhttu.cc/");
 const mwCoverProxy = (url: string): string => (url ? wcImageProxy(mwCdn(url)) : "");
+
+// Cover-only recovery; never fetch page images/chapters while populating search results.
+app.get("/catalog-cover/:id",context=>{
+  const key=coverIdentifier(context.req.param("id"));
+  if(!key)return context.json({cover:null},400);
+  return withEdgeCache(context.req.url,{seconds:3600},async()=>{
+    if(key.source==="manwa"){
+      const detail=await mwDetail(key.id);
+      if(!detail)return context.json({cover:null},404);
+      const normalized=mwCdn(detail.cover);
+      return context.json({cover:safeManwaCover(normalized)?mwCoverProxy(normalized):null});
+    }
+    let response:Response;
+    try{
+      response=await fetch(MD_API+"/manga/"+key.id+"?includes%5B%5D=cover_art",{
+        headers:{"User-Agent":"moji-site/1.0 (manga catalog reader)",Accept:"application/json"},
+        signal:AbortSignal.timeout(3000),
+      });
+    }catch{return context.json({cover:null},503);}
+    if(!response.ok)return context.json({cover:null},response.status===404?404:503);
+    return context.json({cover:mangaDexCover(key.id,await response.json().catch(()=>null))});
+  },promise=>context.executionCtx.waitUntil(promise));
+});
 
 // ---------- 在线试读：MangaDex（兜底） ----------
 // 目录里 45,105 部是 mangadex 来源（id 形如 mangadex-<uuid>），kitsu 来源按标题反查 MangaDex 也能命中一部分。

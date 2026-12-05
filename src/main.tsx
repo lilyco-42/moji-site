@@ -8,6 +8,7 @@ import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
+import { canResolveCover, resolveSearchCover } from "./search-covers";
 import "./style.css";
 
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
@@ -731,6 +732,34 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   );
 }
 
+function ResultArtwork({id,cover,title,eager,priority}:{id:string;cover:string;title:string;eager:boolean;priority:boolean}){
+  const initial=cover?coverUrl(cover):null;
+  const [primaryFailed,setPrimaryFailed]=useState(false);
+  const [resolved,setResolved]=useState<string|null>(null);
+  const [finding,setFinding]=useState(false);
+  const box=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if((initial&&!primaryFailed)||!canResolveCover(id))return;
+    let live=true;
+    const lookup=()=>{setFinding(true);void resolveSearchCover(id).then(value=>{if(live){if(value!==initial)setResolved(value);setFinding(false);}});};
+    if(!box.current||typeof IntersectionObserver==="undefined"){
+      if(eager)lookup();
+      return ()=>{live=false;};
+    }
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting)){observer.disconnect();lookup();}
+    },{rootMargin:"120px"});
+    observer.observe(box.current);
+    return ()=>{live=false;observer.disconnect();};
+  },[id,initial,primaryFailed,eager]);
+  return <div ref={box} className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
+    {finding ? <span className="grid h-full w-full place-items-center text-ink-500" title="正在补查封面">
+      <Loader2 className="animate-spin" size={14} aria-hidden="true" />
+    </span> : <Artwork src={resolved??initial} alt={title} width={44} height={56} eager={eager} priority={priority}
+      onLoadFailure={!resolved&&initial?()=>setPrimaryFailed(true):undefined} className="h-full w-full object-cover" />}
+  </div>;
+}
+
 const ResultRow = memo(function ResultRow({ entry, onPick, priority = false, eager = false }: { entry: Entry; onPick: (id: string) => void; priority?: boolean; eager?: boolean }) {
   const [id, title, year, popularity, cover, source] = entry;
   return (
@@ -739,9 +768,7 @@ const ResultRow = memo(function ResultRow({ entry, onPick, priority = false, eag
       onClick={() => onPick(id)}
       className="row moji-result-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left"
     >
-      <div className="h-14 w-11 shrink-0 overflow-hidden rounded-md bg-ink-750">
-        <Artwork src={cover ? coverUrl(cover) : null} alt={title} width={44} height={56} eager={eager} priority={priority} className="h-full w-full object-cover" />
-      </div>
+      <ResultArtwork key={id+"|"+cover} id={id} cover={cover} title={title} eager={eager} priority={priority} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] text-ink-100">{title}</div>
         <div className="truncate text-[11px] text-ink-400">
@@ -755,8 +782,8 @@ const ResultRow = memo(function ResultRow({ entry, onPick, priority = false, eag
   );
 });
 
-const Artwork = memo(function Artwork({ src, alt, className, width = 180, height = 240, priority = false, eager = false }: {
-  src: string | null; alt: string; className?: string; width?: number; height?: number; priority?: boolean; eager?: boolean;
+const Artwork = memo(function Artwork({ src, alt, className, width = 180, height = 240, priority = false, eager = false, onLoadFailure }: {
+  src: string | null; alt: string; className?: string; width?: number; height?: number; priority?: boolean; eager?: boolean; onLoadFailure?:()=>void;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (!src || src === failedSrc) {
@@ -767,7 +794,7 @@ const Artwork = memo(function Artwork({ src, alt, className, width = 180, height
     );
   }
   return <img src={src} alt={alt} width={width} height={height} loading={priority || eager ? "eager" : "lazy"}
-    fetchPriority={priority ? "high" : undefined} decoding="async" className={className} onError={() => setFailedSrc(src)} />;
+    fetchPriority={priority ? "high" : undefined} decoding="async" referrerPolicy={src.startsWith("https://uploads.mangadex.org/")?"no-referrer":undefined} className={className} onError={() => {setFailedSrc(src);onLoadFailure?.();}} />;
 });
 
 // 漫蛙全站目录：/api/mw/catalog 无 tag 时读全量索引 public/manwa-all.txt（17.2 万部，
