@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
@@ -13,6 +13,7 @@ import { AliasesView } from "./Aliases";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
 import { HotRank } from "./HotRank";
 import { AdminUsers } from "./AdminUsers";
+import { Recommendations } from "./Recommendations";
 import "./style.css";
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -22,6 +23,7 @@ type Route =
   | { view: "account" }
   | { view: "rank" }
   | { view: "admin" }
+  | { view: "recommend" }
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
@@ -35,6 +37,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === "account") return { view: "account" };
   if (parts[0] === "rank") return { view: "rank" };
   if (parts[0] === "admin") return { view: "admin" };
+  if (parts[0] === "recommend") return { view: "recommend" };
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
@@ -248,7 +251,7 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}
@@ -378,6 +381,7 @@ function Rail({
           >
             <Library size={15} /> 漫蛙全站
           </button>
+          <a href="#/recommend" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Sparkles size={15} aria-hidden="true" />为你推荐</a>
           <a href="#/rank" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
           <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏 / 登录</a>
         </div>
@@ -538,6 +542,14 @@ function Home({
             <span className="min-w-0 flex-1 leading-snug">
               <span className="block text-[14px] font-semibold text-ink-100">热度榜</span>
               <span className="block text-[11px] text-ink-400">日榜 · 周榜 · 年榜，按读者互动排行</span>
+            </span>
+            <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
+          </a>
+          <a href="#/recommend" className="row mt-2 flex min-h-12 w-full min-w-0 items-center gap-3 rounded-xl border border-white/15 bg-ink-850 px-3.5 py-2.5 text-left transition hover:border-white/25">
+            <Sparkles size={18} className="shrink-0 text-ink-100" aria-hidden="true" />
+            <span className="min-w-0 flex-1 leading-snug">
+              <span className="block text-[14px] font-semibold text-ink-100">为你推荐</span>
+              <span className="block text-[11px] text-ink-400">浏览可读精选，或按你选的题材找漫画</span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
           </a>

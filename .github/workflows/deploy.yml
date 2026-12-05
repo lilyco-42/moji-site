@@ -40,6 +40,8 @@ jobs:
           node scripts/test-social-moderation.mjs
           node scripts/test-comment-replies.mjs
           node scripts/test-registration-guard.mjs
+          node scripts/test-recommend-rank.mjs
+          node scripts/test-recommendations.mjs
 
       - name: Build static site
         run: npm run build
