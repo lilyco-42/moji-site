@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { AtSign, BookOpen, ChevronRight, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { AtSign, BookOpen, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, localSearchWords, lookupEntry, mdFind, mdLangLabel, rememberEntries, search, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
@@ -527,6 +527,17 @@ function Home({
           <div className="w-full">
             <Composer value={query} onChange={onQuery} onSubmit={onSubmit} placeholder="搜索作品标题，例如 one piece" />
           </div>
+          <a
+            href="#/rank"
+            className="row mt-3 flex min-h-12 w-full min-w-0 items-center gap-3 rounded-xl border border-white/15 bg-ink-850 px-3.5 py-2.5 text-left transition hover:border-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-300"
+          >
+            <Flame size={18} className="shrink-0 text-ink-100" aria-hidden="true" />
+            <span className="min-w-0 flex-1 leading-snug">
+              <span className="block text-[14px] font-semibold text-ink-100">热度榜</span>
+              <span className="block text-[11px] text-ink-400">日榜 · 周榜 · 年榜，按读者互动排行</span>
+            </span>
+            <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
+          </a>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {SUGGESTIONS.map((item) => (
               <button
@@ -647,7 +658,7 @@ function Home({
             </div>
           </Section>
 
-          <Section title="人气作品">
+          <Section title="目录热门">
             <div className="space-y-0.5">
               {hot.map((entry) => (
                 <ResultRow key={entry[0]} entry={entry} onPick={onPick} />
