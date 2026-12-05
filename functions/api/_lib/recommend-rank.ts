@@ -39,6 +39,7 @@ const works:readonly Work[]=rows.map(([id,title,...genres])=>({
   id,title,genres,cover:"https://media.lilyco42.top/covers/readable/"+id+".avif",
 }));
 const byId=new Map(works.map(work=>[work.id,work]));
+export const recommendationSeedWorks:readonly Work[]=Object.freeze(works);
 export const curatedRecommendationIds:readonly string[]=Object.freeze(works.map(work=>work.id));
 export const isRecommendationGenre=(value:unknown):value is RecommendationGenre=>
   typeof value==="string"&&Object.hasOwn(recommendationGenres,value);

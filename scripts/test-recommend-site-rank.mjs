@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+const {outputFiles:[code]}=await build({entryPoints:["functions/api/_lib/recommend-site-rank.ts"],bundle:true,write:false,format:"esm",platform:"node"});
+const {rankTaggedWorks}=await import("data:text/javascript;base64,"+Buffer.from(code.contents).toString("base64"));
+const work=(id,...genres)=>({id,title:id,genres});
+const related=work("related","adventure");
+const unrelated=work("unrelated","humor");
+const history=work("history","mystery");
+assert.deepEqual(rankTaggedWorks({candidates:[unrelated,related],preferred:["adventure"],engagement:new Map([["unrelated",{likes:1e20}]])}).map(x=>x.id),["related","unrelated"]);
+assert.equal(rankTaggedWorks({candidates:[related,history],historyGenres:["mystery","mystery"],limit:1})[0].reason,"与你最近喜欢的题材相近：悬疑");
+assert.deepEqual(rankTaggedWorks({candidates:[work("low","adventure"),work("high","adventure")],preferred:["adventure"],engagement:new Map([["low",{likes:3}],["high",{likes:5,favorites:1}]])}).map(x=>x.id),["high","low"]);
+assert.equal(rankTaggedWorks({candidates:[related],preferred:["adventure"],cohort:new Map([["related",4]])})[0].reason,"与你选的题材相符：冒险");
+assert.equal(rankTaggedWorks({candidates:[related],preferred:["adventure"],cohort:new Map([["related",5]])})[0].reason,"同好也喜欢");
+assert.equal(rankTaggedWorks({candidates:[unrelated],preferred:["adventure"],cohort:new Map([["unrelated",5]])})[0].reason,"站内精选");
+assert.deepEqual(rankTaggedWorks({candidates:[related,related,unrelated],exclude:new Set(["unrelated"]),limit:12}).map(x=>x.id),["related"]);
+assert.deepEqual(rankTaggedWorks({candidates:[work("a","adventure"),work("b","adventure"),work("z","humor")]}).map(x=>x.id),["a","z","b"]);
+assert.equal(rankTaggedWorks({candidates:Array.from({length:600},(_,i)=>work(String(i),"adventure")),limit:1000}).length,30);
+console.log("Tagged rank: relevance before engagement, opted-in cohort threshold, dedupe, exclusions, bounded diversification passed");

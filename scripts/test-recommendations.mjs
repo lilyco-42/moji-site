@@ -24,6 +24,20 @@ try{
   db.prepare("INSERT INTO moji_social_works(work_id,title,href) VALUES(?,?,?)").run("pepper-carrot","Pepper","bad-user-influenced-url");
   db.prepare("INSERT INTO moji_social_reactions(user_id,work_id,kind,created_at) VALUES(?,?,?,?)").run("no-opt-in","pepper-carrot","like",t);
   const app=recommendationRoutes();
+  const ASSETS={fetch:async r=>{
+    assert.equal(new URL(r.url).pathname,"/search/recommend-tags-v1.json");
+    return Response.json({version:1,
+      works:[[777001,"Tagged fantasy recommendation",1,"Reader A"],[777002,"Unrelated history",16,"Reader B"]],
+      lookup:[[777000,1],[777001,1],[777002,16]]});
+  }};
+  const related=await app.fetch(new Request(origin+"/related/mw-777000"),{DB,ASSETS});
+  assert.equal(related.status,200);
+  const tagResult=await related.json();
+  assert.ok(tagResult.items.some(x=>x.id==="mw-777001"),"a real tagged candidate comes into the list");
+  assert.ok(!tagResult.items.some(x=>x.id==="mw-777002"),"unrelated tag is excluded");
+  assert.ok(!tagResult.items.some(x=>x.id==="mw-777000"),"viewed work is excluded");
+  assert.ok(tagResult.topics.some(x=>x.id==="fantasy"));
+
   const call=async (method,path,body,authed=true,originHeader=origin)=>{
     const headers={Origin:originHeader}; if(authed)headers.Cookie="__Host-moji_session="+token;
     if(body)headers["Content-Type"]="application/json";

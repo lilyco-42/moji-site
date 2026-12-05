@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getSocialUser } from "./social-auth";
 import { sameMojiOrigin } from "./same-origin";
-import { curatedRecommendationIds, recommendationGenres, recommendWorks, type RecommendationGenre } from "./recommend-rank";
+import { recommendationGenres, recommendationSeedWorks, type RecommendationGenre } from "./recommend-rank";
+import { rankTaggedWorks, type TaggedWork, type WorkEngagement } from "./recommend-site-rank";
+import { parseRecommendationTagIndex, recommendationTagAssetPath, taggedCandidateWorks, taggedWorkGenres, type RecommendationTagIndex } from "./recommend-tag-index";
 
 type Pref = {enabled:boolean;useHistory:boolean;shareAggregate:boolean;tags:RecommendationGenre[]};
 const fallback=():Pref=>({enabled:false,useHistory:false,shareAggregate:false,tags:[]});
@@ -26,7 +28,64 @@ async function readPref(db:D1Database,id:string) {
   catch{return fallback();}
 }
 
-type Env={DB:D1Database;MOJI_MODERATION_ENABLED?:string};
+type Env={DB:D1Database;MOJI_MODERATION_ENABLED?:string;ASSETS?:{fetch(request:Request):Promise<Response>}};
+const seeds=new Map(recommendationSeedWorks.map(w=>[w.id,w]));
+let indexCache:{until:number;promise:Promise<RecommendationTagIndex|null>}|undefined;
+function readIndex(env:Env,origin:string){
+  if(!env.ASSETS)return Promise.resolve(null);
+  if(indexCache&&indexCache.until>Date.now())return indexCache.promise;
+  const loader=env.ASSETS;
+  const promise=loader.fetch(new Request(new URL(recommendationTagAssetPath,origin)))
+    .then(async r=>r.ok?parseRecommendationTagIndex(await r.json()):null)
+    .catch(()=>null);
+  indexCache={until:Date.now()+300000,promise};
+  void promise.then(index=>{if(!index&&indexCache?.promise===promise)indexCache=undefined;});
+  return promise;
+}
+function genresFor(id:string,index:RecommendationTagIndex|null){
+  return seeds.get(id)?.genres ?? taggedWorkGenres(id,index);
+}
+function candidatesFor(index:RecommendationTagIndex|null,genres:readonly RecommendationGenre[],exclude?:string){
+  const dynamic=taggedCandidateWorks(index,{genres,limit:62,excludeId:exclude});
+  const curated=[...seeds.values()].filter(w=>w.id!==exclude&&(!genres.length||w.genres.some(g=>genres.includes(g))));
+  // Reserve a few positions for known readable choices without letting them prevent newer tagged results.
+  const known=new Set(curated.slice(0,12).map(w=>w.id));
+  return [...curated.slice(0,12),...dynamic.filter(w=>!known.has(w.id)),...curated.slice(12)].slice(0,75);
+}
+async function readSignals(db:D1Database,candidates:readonly TaggedWork[]){
+  const result=new Map<string,WorkEngagement>();
+  const ids=candidates.map(w=>w.id);
+  if(!ids.length)return result;
+  const m=ids.map(()=>"?").join(","), since=now()-90*86400;
+  const [reactions,comments]=await Promise.all([
+    db.prepare("SELECT work_id,kind,COUNT(DISTINCT user_id) AS score FROM moji_social_reactions "+
+      "WHERE created_at>=? AND work_id IN ("+m+") GROUP BY work_id,kind").bind(since,...ids)
+      .all<{work_id:string;kind:string;score:number}>(),
+    db.prepare("SELECT work_id,COUNT(DISTINCT user_id) AS score FROM moji_social_comments "+
+      "WHERE created_at>=? AND work_id IN ("+m+") GROUP BY work_id").bind(since,...ids)
+      .all<{work_id:string;score:number}>(),
+  ]);
+  for(const r of reactions.results){
+    const score=Number(r.score), old=result.get(r.work_id)??{};
+    if(r.kind==="like")result.set(r.work_id,{...old,likes:score});
+    if(r.kind==="favorite"&&score>=5)result.set(r.work_id,{...old,favorites:score});
+  }
+  for(const r of comments.results)result.set(r.work_id,{...result.get(r.work_id),commenters:Number(r.score)});
+  return result;
+}
+async function readCohort(db:D1Database,otherThan:string,candidates:readonly TaggedWork[],genres:readonly RecommendationGenre[]){
+  const result=new Map<string,number>(); if(!candidates.length||!genres.length)return result;
+  const ids=candidates.map(w=>w.id), m=ids.map(()=>"?").join(",");
+  const topicMatch=genres.map(()=>"p.genres_json LIKE ?").join(" OR ");
+  const r=await db.prepare("SELECT r.work_id,COUNT(DISTINCT r.user_id) AS score FROM moji_social_reactions r "+
+    "JOIN moji_social_recommendation_preferences p ON p.user_id=r.user_id "+
+    "WHERE p.share_aggregate=1 AND p.use_history=1 AND r.user_id<>? AND r.created_at>=? AND r.work_id IN ("+m+") "+
+    "AND ("+topicMatch+") GROUP BY r.work_id HAVING COUNT(DISTINCT r.user_id)>=5")
+    .bind(otherThan,now()-90*86400,...ids,...genres.map(t=>'%"'+t+'"%')).all<{work_id:string;score:number}>();
+  for(const x of r.results)result.set(x.work_id,Number(x.score));
+  return result;
+}
+const topics=Object.entries(recommendationGenres).map(([id,label])=>({id,label}));
 export function recommendationRoutes() {
   const app=new Hono<{Bindings:Env}>();
   app.onError((_e,c)=>c.json({error:"推荐暂时不可用"},503));
@@ -36,34 +95,38 @@ export function recommendationRoutes() {
     await next();
   });
   app.get("/",async c=>{
-    const db=c.env.DB,user=await getSocialUser(c),pref=user?await readPref(db,user.id):fallback();
-    const ids=[...curatedRecommendationIds];
-    const marks=ids.map(()=>"?").join(",");
-    const publicPopular=await db.prepare("SELECT work_id,SUM(CASE WHEN kind='like' THEN 1 ELSE 0 END) AS score FROM moji_social_reactions "+
-      "WHERE kind='like' AND created_at>=? AND work_id IN ("+marks+") GROUP BY work_id").bind(now()-90*86400,...ids)
-      .all<{work_id:string;score:number}>();
-    const popularity=new Map(publicPopular.results.map(r=>[r.work_id,Number(r.score)]));
-    let likes:string[]=[],favorites:string[]=[];
-    let cohort=new Map<string,number>();
-    if(user&&pref.enabled&&pref.useHistory) {
-      const r=await db.prepare("SELECT work_id,kind FROM moji_social_reactions WHERE user_id=? AND work_id IN ("+marks+") ORDER BY created_at DESC LIMIT 100")
-        .bind(user.id,...ids).all<{work_id:string;kind:string}>();
-      likes=r.results.filter(x=>x.kind==="like").map(x=>x.work_id);
-      favorites=r.results.filter(x=>x.kind==="favorite").map(x=>x.work_id);
+    const db=c.env.DB,[user,index]=await Promise.all([getSocialUser(c),readIndex(c.env,c.req.url)]);
+    const pref=user?await readPref(db,user.id):fallback();
+    const historyGenres:RecommendationGenre[]=[];
+    const excluded=new Set<string>();
+    if(user&&pref.enabled&&pref.useHistory){
+      const r=await db.prepare("SELECT work_id,kind FROM moji_social_reactions WHERE user_id=? ORDER BY created_at DESC LIMIT 60").bind(user.id)
+        .all<{work_id:string;kind:string}>();
+      for(const x of r.results){
+        excluded.add(x.work_id);
+        const genres=genresFor(x.work_id,index);
+        historyGenres.push(...genres);
+        if(x.kind==="favorite")historyGenres.push(...genres);
+      }
     }
-    if(user&&pref.enabled&&pref.tags.length) {
-      const topicMatch=pref.tags.map(()=>"p.genres_json LIKE ?").join(" OR ");
-      const r=await db.prepare("SELECT r.work_id,COUNT(DISTINCT r.user_id) AS score FROM moji_social_reactions r "+
-        "JOIN moji_social_recommendation_preferences p ON p.user_id=r.user_id "+
-        "WHERE p.share_aggregate=1 AND p.use_history=1 AND r.user_id<>? AND r.created_at>=? AND r.work_id IN ("+marks+") "+
-        "AND ("+topicMatch+") GROUP BY r.work_id HAVING COUNT(DISTINCT r.user_id)>=5")
-        .bind(user.id,now()-90*86400,...ids,...pref.tags.map(t=>'%"'+t+'"%')).all<{work_id:string;score:number}>();
-      cohort=new Map(r.results.map(x=>[x.work_id,Number(x.score)]));
-    }
-    const personalized=!!(user&&pref.enabled&&(pref.tags.length||likes.length||favorites.length));
-    const rows=recommendWorks({genres:pref.tags,likes,favorites,popularity,cohort,limit:12});
-    return c.json({authenticated:!!user,preference:pref,topics:Object.entries(recommendationGenres).map(([id,label])=>({id,label})),
-      mode:personalized?"personalized":"popular",items:rows.map(({genres,...item})=>({...item,tags:genres}))});
+    const genres=[...new Set([...pref.tags,...historyGenres])];
+    const people=user&&pref.enabled&&genres.length>0;
+    const candidates=candidatesFor(index,people?genres:[]);
+    const [engagement,cohort]=await Promise.all([readSignals(db,candidates),user&&people?readCohort(db,user.id,candidates,genres):Promise.resolve(new Map<string,number>())]);
+    const items=rankTaggedWorks({candidates,preferred:pref.tags,historyGenres,engagement,cohort,exclude:excluded,limit:12});
+    return c.json({authenticated:!!user,preference:pref,topics,mode:people?"personalized":"popular",
+      candidateCount:index?index.works.length:recommendationSeedWorks.length,items:items.map(({genres,...item})=>({...item,tags:genres}))});
+  });
+  app.get("/related/:workId",async c=>{
+    const id=c.req.param("workId");
+    if(!/^[a-z0-9][a-z0-9_-]{0,70}$/i.test(id))return c.json({error:"作品编号无效"},400);
+    const index=await readIndex(c.env,c.req.url);
+    const genres=genresFor(id,index);
+    if(!genres.length)return c.json({topics:[],items:[]});
+    const candidates=candidatesFor(index,genres,id);
+    const engagement=await readSignals(c.env.DB,candidates);
+    const items=rankTaggedWorks({candidates,preferred:genres,engagement,limit:8,exclude:new Set([id])});
+    return c.json({topics:topics.filter(t=>genres.includes(t.id as RecommendationGenre)),items:items.map(({genres,...item})=>({...item,tags:genres}))});
   });
   app.put("/preference",bodyLimit({maxSize:1024,onError:c=>c.json({error:"内容过长"},413)}),async c=>{
     const user=await getSocialUser(c);

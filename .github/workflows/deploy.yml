@@ -41,6 +41,9 @@ jobs:
           node scripts/test-comment-replies.mjs
           node scripts/test-registration-guard.mjs
           node scripts/test-recommend-rank.mjs
+          node scripts/test-recommend-site-rank.mjs
+          node scripts/build-recommend-tag-index.mjs
+          node scripts/test-recommend-tag-index.mjs
           node scripts/test-recommendations.mjs
           node scripts/test-search-deadline.mjs
           node scripts/test-catalog-cover.mjs

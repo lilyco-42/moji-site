@@ -16,6 +16,7 @@ const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
 const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
 const AdminUsers=lazy(()=>import("./AdminUsers").then(x=>({default:x.AdminUsers})));
 const Recommendations=lazy(()=>import("./Recommendations").then(x=>({default:x.Recommendations})));
+const RelatedWorks=lazy(()=>import("./RelatedWorks").then(x=>({default:x.RelatedWorks})));
 const HotRank=lazy(()=>import("./HotRank").then(x=>({default:x.HotRank})));
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -1135,6 +1136,7 @@ function SeriesView({
         </div>
       )}
 
+      <Suspense fallback={null}><RelatedWorks key={id} id={id}/></Suspense>
       <WorkSocial id={id} user={user} />
 
       {series && (
