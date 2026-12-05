@@ -1,0 +1,61 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { getSocialUser } from "./social-auth";
+import { moderateUser, moderationEnabled, validSocialUserId, type ModerationBindings } from "./social-admin-moderation";
+import { sameMojiOrigin } from "./same-origin";
+
+type B = ModerationBindings & {DB: D1Database; MOJI_ADMIN_USER_ID?: string};
+type Admin = {id:string};
+const pageSize = 25;
+const readPage = (raw?: string) => {
+  const n=Number(raw ?? 1);
+  return Number.isSafeInteger(n) && n >= 1 && n <= 200 ? n : null;
+};
+export function createAdminRoutes() {
+  const router = new Hono<{Bindings:B;Variables:{admin:Admin}}>();
+  router.onError((_err,c) => c.json({error:"管理服务暂不可用"},503));
+  router.use("*", async (c,next) => {
+    c.header("Cache-Control","private, no-store");
+    c.header("X-Robots-Tag","noindex, nofollow");
+    if (!moderationEnabled(c.env) || !validSocialUserId(c.env.MOJI_ADMIN_USER_ID)) return c.json({error:"无管理权限"},403);
+    if (c.req.method!=="GET" && !sameMojiOrigin(c.req.url,c.req.header("origin"))) return c.json({error:"仅接受站内操作"},403);
+    const user=await getSocialUser(c);
+    if (!user || user.id!==c.env.MOJI_ADMIN_USER_ID) return c.json({error:"无管理权限"},403);
+    const verified=await c.env.DB.prepare("SELECT 1 FROM moji_social_user_emails WHERE user_id=?").bind(user.id).first();
+    if (!verified) return c.json({error:"无管理权限"},403);
+    c.set("admin",{id:user.id});
+    await next();
+  });
+
+  router.get("/users",async c=>{
+    const page=readPage(c.req.query("page")), q=(c.req.query("q")??"").trim();
+    if (!page || q.length>24) return c.json({error:"搜索参数无效"},400);
+    const escaped=q.toLowerCase().replace(/[!_%]/g,c=>"!"+c);
+    const rows=await c.env.DB.prepare(
+      "SELECT u.id,u.username,u.created_at,CASE WHEN b.user_id IS NULL THEN 0 ELSE 1 END AS banned,CASE WHEN e.user_id IS NULL THEN 0 ELSE 1 END AS email_verified "+
+      "FROM social_users u LEFT JOIN moji_social_user_bans b ON b.user_id=u.id LEFT JOIN moji_social_user_emails e ON e.user_id=u.id "+
+      "WHERE LOWER(u.username) LIKE ? ESCAPE '!' ORDER BY u.created_at DESC,u.id LIMIT ? OFFSET ?",
+    ).bind("%"+escaped+"%",pageSize+1,(page-1)*pageSize).all<{id:string;username:string;created_at:number;banned:number;email_verified:number}>();
+    return c.json({items:rows.results.slice(0,pageSize).map(r=>({id:r.id,username:r.username,createdAt:Number(r.created_at),banned:Number(r.banned)===1,emailVerified:Number(r.email_verified)===1})),page,hasMore:rows.results.length>pageSize&&page<200});
+  });
+
+  router.get("/users/:id/likes",async c=>{
+    const userId=c.req.param("id"), page=readPage(c.req.query("page"));
+    if (!validSocialUserId(userId)||!page) return c.json({error:"查询参数无效"},400);
+    if (!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(userId).first()) return c.json({error:"用户不存在"},404);
+    const rows=await c.env.DB.prepare(
+      "SELECT w.work_id AS id,w.title,r.created_at AS liked_at FROM moji_social_reactions r JOIN moji_social_works w ON w.work_id=r.work_id "+
+      "WHERE r.user_id=? AND r.kind='like' ORDER BY r.created_at DESC,r.work_id LIMIT ? OFFSET ?",
+    ).bind(userId,pageSize+1,(page-1)*pageSize).all<{id:string;title:string;liked_at:number}>();
+    return c.json({items:rows.results.slice(0,pageSize).map(r=>({id:r.id,title:r.title,href:"#/series/"+encodeURIComponent(r.id),likedAt:Number(r.liked_at)})),page,hasMore:rows.results.length>pageSize&&page<200});
+  });
+
+  router.post("/users/:id/moderation",bodyLimit({maxSize:1800,onError:c=>c.json({error:"内容过长"},413)}),async c=>{
+    const id=c.req.param("id"), body=await c.req.json().catch(()=>null);
+    if (!validSocialUserId(id) || (body?.action!=="ban"&&body?.action!=="unban") || (body.reason!==undefined&&typeof body.reason!=="string")) return c.json({error:"管理操作无效"},400);
+    const result=await moderateUser(c.env.DB,c.get("admin").id,id,body.action,body.reason??"");
+    return result.ok ? c.json(result) : c.json({error:result.error},result.status);
+  });
+
+  return router;
+}

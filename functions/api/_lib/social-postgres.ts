@@ -5,7 +5,7 @@ type Execute = (query:string, args:Arg[]) => PromiseLike<unknown>;
 export function postgresStatement(source:string) {
   let index=0;
   return source.replace(/\?(\d+)?/g, (_, n: string | undefined) => "$" + (n ?? String(++index)))
-    .replace(/\b(social_users|social_sessions|social_auth_limits|moji_social_works|moji_social_reactions|moji_social_comments|moji_social_user_emails|moji_social_email_codes|moji_social_email_limits)\b/g,"moji_social.$1");
+    .replace(/\b(social_users|social_sessions|social_auth_limits|moji_social_works|moji_social_reactions|moji_social_comments|moji_social_user_emails|moji_social_email_codes|moji_social_email_limits|moji_social_user_bans|moji_social_admin_audit)\b/g,"moji_social.$1");
 }
 class Statement {
   readonly source:string;

@@ -12,6 +12,7 @@ import { InboxView } from "./Inbox";
 import { AliasesView } from "./Aliases";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
 import { HotRank } from "./HotRank";
+import { AdminUsers } from "./AdminUsers";
 import "./style.css";
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -20,6 +21,7 @@ type Route =
   | { view: "home" }
   | { view: "account" }
   | { view: "rank" }
+  | { view: "admin" }
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
@@ -32,6 +34,7 @@ function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#[/]?/, String()).split("/").filter(Boolean);
   if (parts[0] === "account") return { view: "account" };
   if (parts[0] === "rank") return { view: "rank" };
+  if (parts[0] === "admin") return { view: "admin" };
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
@@ -245,7 +248,7 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}

@@ -4,9 +4,11 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { emailAddress, emailEnabled, emailState, sendEmailCode, verifyEmailCode, type EmailBindings } from "./social-email";
 
-type AuthEnv = { Bindings: EmailBindings };
+import { moderationEnabled, type ModerationBindings } from "./social-admin-moderation";
+
+type AuthEnv = { Bindings: EmailBindings & ModerationBindings };
 type SessionContext = {
-  env: { DB?: D1Database };
+  env: { DB?: D1Database } & ModerationBindings;
   req: { header(name: string): string | undefined };
 };
 type PublicUser = { id: string; username: string };
@@ -67,7 +69,7 @@ export async function getSocialUser(c: SessionContext): Promise<PublicUser | nul
   const token = sessionToken(c);
   if (!token || !c.env.DB) return null;
   return c.env.DB.prepare(
-    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",
+    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?" + (moderationEnabled(c.env) ? " AND NOT EXISTS (SELECT 1 FROM moji_social_user_bans b WHERE b.user_id=u.id)" : ""),
   ).bind(await sha256(token), seconds()).first<PublicUser>();
 }
 
@@ -78,12 +80,16 @@ function cookie(token: string, maxAge: number) {
 async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const oldToken = sessionToken(c);
-  const statements = [
-    db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
-      .bind(await sha256(token), user.id, seconds() + SESSION_AGE),
-  ];
+  const tokenHash = await sha256(token);
+  const expires = seconds() + SESSION_AGE;
+  const guarding = moderationEnabled(c.env);
+  const insert = guarding
+    ? db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM moji_social_user_bans WHERE user_id=?)").bind(tokenHash,user.id,expires,user.id)
+    : db.prepare("INSERT INTO social_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(tokenHash,user.id,expires);
+  const statements = [insert];
   if (oldToken) statements.push(db.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(oldToken)));
-  await db.batch(statements);
+  const [issued] = await db.batch(statements);
+  if (guarding && !issued?.meta.changes) return c.json({ok:false,error:"此账号已被封禁"},403);
   c.header("Set-Cookie", cookie(token, SESSION_AGE));
   return c.json({ ok: true, user, ...extra });
 }

@@ -1,6 +1,7 @@
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
+import { createAdminRoutes } from "./_lib/social-admin";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
@@ -43,6 +44,8 @@ type Bindings = {
   MOJI_SOCIAL_HYPERDRIVE?: Hyperdrive;
   MOJI_SOCIAL_DB_LOCAL_DEV?: string;
   MOJI_CATALOG_DB?: D1Database;
+  MOJI_MODERATION_ENABLED?: string;
+  MOJI_ADMIN_USER_ID?: string;
 };
 // 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
 // Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
@@ -2455,6 +2458,8 @@ const communityDb: MiddlewareHandler<{ Bindings: Bindings }> = async (c,next) =>
 };
 app.use("/account/*", communityDb);
 app.use("/social/*", communityDb);
+app.use("/admin/*", communityDb);
+app.route("/admin", createAdminRoutes());
 app.get("/social/health", async c => {
   c.header("Cache-Control","no-store");
   try {

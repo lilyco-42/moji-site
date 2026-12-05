@@ -1,0 +1,30 @@
+name: Moji admin checks
+on:
+  push:
+    branches: [feat/moji-admin]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/AdminUsers.tsx'
+      - 'functions/api/**'
+      - '**/migrations/**'
+      - 'scripts/test-*.mjs'
+      - '.github/workflows/admin-check.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/test-admin-access.mjs
+      - run: node scripts/test-social-moderation.mjs
+      - run: node scripts/test-comment-replies.mjs
+      - run: npm run typecheck
+      - run: npx --no-install tsc -p tsconfig.functions.json --noEmit
