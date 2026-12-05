@@ -2,6 +2,7 @@ import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
 import { createAdminRoutes } from "./_lib/social-admin";
+import { createAnonymousMetricsRoutes, type AnonymousMetricsBindings } from "./_lib/anonymous-metrics";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
@@ -31,7 +32,7 @@ import {
   TRENDING_DB_TIMEOUT_MS,
 } from "./_lib/config";
 
-type Bindings = {
+type Bindings = AnonymousMetricsBindings & {
   DB: D1Database;
   WISHES: R2Bucket;
   // Pages 自己的静态资产（dist/），D1 打满时用来直接读 /search/*.json 分片。
@@ -2460,6 +2461,7 @@ app.use("/account/*", communityDb);
 app.use("/social/*", communityDb);
 app.use("/admin/*", communityDb);
 app.route("/admin", createAdminRoutes());
+app.route("/metrics", createAnonymousMetricsRoutes());
 app.get("/social/health", async c => {
   c.header("Cache-Control","no-store");
   try {

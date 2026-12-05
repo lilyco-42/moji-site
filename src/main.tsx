@@ -13,6 +13,7 @@ import { AliasesView } from "./Aliases";
 import { AccountView, WorkSocial, useSocialAccount } from "./Social";
 import { HotRank } from "./HotRank";
 import { AdminUsers } from "./AdminUsers";
+import { AnonymousMetricsChoice, reportAnonymousView } from "./AnonymousMetrics";
 import "./style.css";
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
@@ -22,6 +23,7 @@ type Route =
   | { view: "account" }
   | { view: "rank" }
   | { view: "admin" }
+  | { view: "privacy" }
   | { view: "request" }
   | { view: "inbox" }
   | { view: "aliases" }
@@ -35,6 +37,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === "account") return { view: "account" };
   if (parts[0] === "rank") return { view: "rank" };
   if (parts[0] === "admin") return { view: "admin" };
+  if (parts[0] === "privacy") return { view: "privacy" };
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
   if (parts[0] === "aliases") return { view: "aliases" };
@@ -67,6 +70,7 @@ export function App() {
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
   const account = useSocialAccount();
+  useEffect(() => { reportAnonymousView(route.view); }, [route]);
 
   useEffect(() => {
     const onHash = () => {
@@ -248,7 +252,7 @@ export function App() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "account" ? <><AccountView account={account} /><div className="mx-auto max-w-2xl px-4 pb-4"><a className="text-sm text-ink-300 underline" href="#/privacy">隐私与统计设置</a></div></> : route.view === "admin" ? <AdminUsers /> : route.view === "privacy" ? <div className="mx-auto max-w-2xl px-4 py-6"><h1 className="text-xl font-semibold text-ink-100">隐私与统计设置</h1><AnonymousMetricsChoice /></div> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}
