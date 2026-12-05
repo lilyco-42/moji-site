@@ -53,6 +53,9 @@ export function useSocialAccount(){
 }
 export function AccountView({account}:{account:ReturnType<typeof useSocialAccount>}){
   const [register,setRegister]=useState(false);
+  const [recordDevice,setRecordDevice]=useState(false);
+  const [loginDevice,setLoginDevice]=useState<{kind:string;system:string;browser:string;loggedAt:number}|null>(null);
+  const [deviceError,setDeviceError]=useState("");
   const [username,setName]=useState("");
   const [password,setPassword]=useState("");
   const [email,setEmail]=useState("");
@@ -67,6 +70,12 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   const [ready,setReady]=useState(false);
   const [collectionError,setCollectionError]=useState("");
   const user=account.user;
+  useEffect(()=>{
+    let live=true;setLoginDevice(null);setDeviceError("");setRecordDevice(false);
+    if(user) void api<{device:{kind:string;system:string;browser:string;loggedAt:number}|null}>("/api/account/login-device")
+      .then(x=>{if(live)setLoginDevice(x.device);}).catch(()=>{if(live)setDeviceError("登录设备记录暂不可用。");});
+    return ()=>{live=false;};
+  },[user?.id]);
   useEffect(()=>{
     let active=true;
     setReady(false);
@@ -83,7 +92,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
     try{
       if(user){await api("/api/account/logout","POST",{});account.setUser(null);setEmail("");setCode("");setEmailNote("");setPage(1);void account.refresh();}
       else {
-        const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&account.emailEnabled?{email}:{})});
+        const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&account.emailEnabled?{email}:{}),...(!register&&recordDevice?{recordDevice:true}:{})});
         account.setUser(d.user);
         if(register&&d.emailEnabled){setEmailNote(d.verificationSent?"验证码已发出。":"账号已创建，邮件未发出，请在下方重试。");}
         void account.refresh();
@@ -132,6 +141,10 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
               </label>
               {register && account.emailEnabled && <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
               {register && <p className="text-[12px] text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
+              {!register && <label className="flex items-start gap-2 text-[12px] text-ink-300">
+                <input className="mt-0.5" type="checkbox" checked={recordDevice} onChange={e=>setRecordDevice(e.target.checked)}/>
+                <span>记住这次登录的设备类别、系统和浏览器，供你和站长排查异常登录。登录会话有效时可查看（最多 7 天），可以随时清除，不记录 IP 或设备指纹。</span>
+              </label>}
               <div className="flex flex-wrap items-center gap-2.5">
                 <button className={primary} disabled={busy}><LogIn size={15} aria-hidden="true" />{busy ? "提交中…" : register ? "注册并登录" : "登录"}</button>
                 <button type="button" className={button} disabled={busy} onClick={() => { setRegister(!register); setErr(""); }}>
@@ -143,6 +156,14 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
           {err && <p role="alert" className="mt-3 text-[12px] text-[#f2a4a4]">{err}</p>}
         </form>
       )}
+      {user && <CommunitySection title="登录设备记录">
+        <p className={muted}>{loginDevice ? [loginDevice.kind,loginDevice.system,loginDevice.browser,new Date(loginDevice.loggedAt*1000).toLocaleString("zh-CN")].join(" · ") : "暂无主动保存的登录设备信息。"}</p>
+        {deviceError && <p role="alert" className={muted}>{deviceError}</p>}
+        {loginDevice && <button type="button" className={button+" mt-2"} onClick={async()=>{
+          try{await api("/api/account/login-device","DELETE");setLoginDevice(null);setDeviceError("");}
+          catch(e){setDeviceError((e as Error).message);}
+        }}>清除登录设备记录</button>}
+      </CommunitySection>}
       {user && account.emailEnabled && <CommunitySection title="邮箱绑定">
         {account.email ? <p className={muted}>已验证：{account.email}</p> : <div className="max-w-sm space-y-3">
           <form className="space-y-2" onSubmit={e=>void submitMail(e,false)}>

@@ -22,7 +22,7 @@ try {
   await writeFile(file,modules.outputFiles[0].contents);
   const {createAuthRoutes,moderateUser,openSocialPostgres}=createRequire(import.meta.url)(file);
   const local=process.env.MOJI_TEST_LOCAL_POSTGRES;
-  let DB, migrate, migrateTimed;
+  let DB, migrate, migrateTimed, migrateDevice;
   if(local) {
     const url=new URL(local);
     assert.equal(url.hostname,"127.0.0.1");
@@ -34,6 +34,7 @@ try {
     await admin.unsafe(await readFile("supabase/migrations/0003_moji_social.sql","utf8")).simple();
     migrate=async()=>admin.unsafe(await readFile("supabase/migrations/0006_moji_moderation.sql","utf8")).simple();
     migrateTimed=async()=>admin.unsafe(await readFile("supabase/migrations/0007_moji_timed_bans.sql","utf8")).simple();
+    migrateDevice=async()=>admin.unsafe(await readFile("supabase/migrations/0008_moji_login_device.sql","utf8")).simple();
     const scoped=openSocialPostgres(local,true);
     close=async()=>{await scoped.close();await admin.end();}; DB=scoped.db;
   } else {
@@ -43,6 +44,7 @@ try {
     db.exec(await readFile("migrations/0001_social_auth.sql","utf8"));
     migrate=async()=>db.exec(await readFile("migrations/0005_social_moderation.sql","utf8"));
     migrateTimed=async()=>db.exec(await readFile("migrations/0006_social_timed_bans.sql","utf8"));
+    migrateDevice=async()=>db.exec(await readFile("migrations/0007_social_login_device.sql","utf8"));
     DB={prepare(sql){
       const stmt=db.prepare(sql);
       return {bind(...args){ const write=()=>({meta:{changes:stmt.run(...args).changes}});
@@ -57,8 +59,9 @@ try {
   const app=createAuthRoutes(), origin="https://moji.lilyco42.top";
   let enabled=false;
   const password="testing-only-example-897";
-  async function request(path,{method="GET",cookie,body}={}) {
-    const headers=new Headers({Origin:origin});
+  async function request(path,{method="GET",cookie,body,agent,requestOrigin=origin}={}) {
+    const headers=new Headers({Origin:requestOrigin});
+    if(agent)headers.set("User-Agent",agent);
     if(cookie)headers.set("Cookie",cookie);
     if(body)headers.set("Content-Type","application/json");
     return app.fetch(new Request(origin+path,{method,headers,body:body?JSON.stringify(body):undefined}),
@@ -113,6 +116,25 @@ try {
     assert.deepEqual(await moderateUser(DB,alice.id,bob.id,"ban","Second offence","week"),{ok:true,banned:true,changed:true,expiresAt:hour+604800});
     assert.equal((await (await request("/session",{cookie:laterToken})).json()).user,null);
   } finally {Date.now=now;}
+  await migrateDevice();
+  if(local) await migrateDevice();
+  assert.equal((await request("/login-device")).status,401);
+  const agent="Mozilla/5.0 (Linux; Android 15; model-PersonalIdentifier-TEST) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36";
+  const notStored=await request("/login",{method:"POST",body:{username:"alice",password},agent,cookie:alice.cookie});
+  const absentToken=notStored.headers.get("set-cookie").split(";")[0];
+  assert.equal((await (await request("/login-device",{cookie:absentToken})).json()).device,null);
+  const stored=await request("/login",{method:"POST",body:{username:"alice",password,recordDevice:true},agent,cookie:absentToken});
+  assert.equal(stored.status,200);
+  const deviceToken=stored.headers.get("set-cookie").split(";")[0];
+  const d=(await (await request("/login-device",{cookie:deviceToken})).json()).device;
+  assert.deepEqual([d.kind,d.system,d.browser],["手机","Android","Chrome"]);
+  assert.ok(Number.isInteger(d.loggedAt));
+  const storedSummary=await DB.prepare("SELECT device_summary FROM social_sessions WHERE user_id=?").bind(alice.id).first();
+  assert.equal(storedSummary.device_summary,'{"kind":"手机","system":"Android","browser":"Chrome"}');
+  assert.equal((await request("/login-device",{method:"DELETE",cookie:deviceToken,requestOrigin:"https://example.invalid"})).status,403);
+  assert.equal((await request("/login-device",{method:"DELETE",cookie:deviceToken})).status,200);
+  assert.equal((await (await request("/login-device",{cookie:deviceToken})).json()).device,null);
+  assert.equal((await (await request("/session",{cookie:deviceToken})).json()).user.id,alice.id);
   console.log((local?"PostgreSQL":"SQLite")+": moderation and authentication checks passed");
 } finally {
   await close();

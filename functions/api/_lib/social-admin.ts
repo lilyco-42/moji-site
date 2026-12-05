@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { readLoginDevice } from "./login-device";
 import { getSocialUser } from "./social-auth";
 import { moderateUser, moderationEnabled, validSocialUserId, type ModerationBindings } from "./social-admin-moderation";
 import { sameMojiOrigin } from "./same-origin";
@@ -62,6 +63,7 @@ export function createAdminRoutes() {
       bannedAt:profile.banned_at==null?null:Number(profile.banned_at),
       bannedUntil:profile.expires_at==null?null:Number(profile.expires_at),
       likeCount:Number(profile.likes),commentCount:Number(profile.comments),
+      loginDevice:await readLoginDevice(db,id),
       recentComments:recent.results.map(r=>({id:r.id,body:r.body,createdAt:Number(r.created_at),workId:r.work_id,title:r.title}))});
   });
 

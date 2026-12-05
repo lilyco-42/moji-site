@@ -13,7 +13,7 @@ try{
  const bundled=await build({stdin:{contents:'export { createAdminRoutes } from "./functions/api/_lib/social-admin";',resolveDir:process.cwd()},bundle:true,write:false,platform:"node",format:"cjs",logLevel:"silent"});
  await writeFile(file,bundled.outputFiles[0].contents);
  const {createAdminRoutes}=createRequire(import.meta.url)(file);
- for(const name of ["0001_social_auth","0002_social","0003_social_email","0005_social_moderation","0006_social_timed_bans"]) db.exec(await readFile("migrations/"+name+".sql","utf8"));
+ for(const name of ["0001_social_auth","0002_social","0003_social_email","0005_social_moderation","0006_social_timed_bans","0007_social_login_device"]) db.exec(await readFile("migrations/"+name+".sql","utf8"));
  const owner="11111111-1111-4111-8111-111111111111", reader="22222222-2222-4222-8222-222222222222";
  const dig=t=>createHash("sha256").update(t).digest("hex");
  const now=Math.floor(Date.now()/1000), t1="a".repeat(64),t2="b".repeat(64);
@@ -47,7 +47,7 @@ try{
  assert.equal((await get("/users/"+reader,t2)).status,403);
  const detail=await get("/users/"+reader,t1);
  assert.equal(detail.status,200);
- assert.deepEqual(await detail.json(),{username:"testreader",createdAt:now,verifiedEmail:null,emailVerifiedAt:null,bannedAt:null,bannedUntil:null,likeCount:1,commentCount:1,recentComments:[{id:"testcomment",body:"Public comment",createdAt:now,workId:"demo1",title:"Demo liked"}]});
+ assert.deepEqual(await detail.json(),{username:"testreader",createdAt:now,verifiedEmail:null,emailVerifiedAt:null,bannedAt:null,bannedUntil:null,likeCount:1,commentCount:1,loginDevice:null,recentComments:[{id:"testcomment",body:"Public comment",createdAt:now,workId:"demo1",title:"Demo liked"}]});
  db.prepare("INSERT INTO moji_social_user_emails(user_id,email,verified_at) VALUES(?,?,?)").run(reader,"reader@example.invalid",now-100);
  assert.equal((await (await get("/users/"+reader,t1)).json()).verifiedEmail,"reader@example.invalid");
  assert.equal(JSON.stringify(await (await get("/users?q=reader",t1)).json()).includes("reader@example.invalid"),false);

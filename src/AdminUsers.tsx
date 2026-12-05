@@ -4,7 +4,7 @@ import { CommunitySection } from "./Social";
 
 type User = { id: string; username: string; createdAt: number; banned: boolean; bannedUntil: number | null; emailVerified: boolean };
 type Detail = { username: string; createdAt: number; verifiedEmail: string | null; emailVerifiedAt: number | null; bannedAt: number | null; bannedUntil: number | null; likeCount: number;
-  commentCount: number; recentComments: { id: string; body: string; createdAt: number; workId: string; title: string }[] };
+  commentCount: number; loginDevice: {kind:string;system:string;browser:string;loggedAt:number}|null; recentComments: { id: string; body: string; createdAt: number; workId: string; title: string }[] };
 type Like = { id: string; title: string; likedAt: number };
 type Page<T> = { items: T[]; page: number; hasMore: boolean };
 type Result<T> = { state: "loading" } | { state: "error"; error: string } | { state: "ok"; data: Page<T> };
@@ -219,6 +219,8 @@ export function AdminUsers() {
               ["账号状态", detail.data.bannedAt ? (detail.data.bannedUntil ? "至 "+chinaTime(detail.data.bannedUntil) : "永久封禁") : "正常"],
               ["已赞作品", String(detail.data.likeCount)],
               ["公开评论", String(detail.data.commentCount)],
+              ["最近登录设备", detail.data.loginDevice ? [detail.data.loginDevice.kind,detail.data.loginDevice.system,detail.data.loginDevice.browser].join(" · ") : "暂无自愿记录"],
+              ["设备登录时间", detail.data.loginDevice ? chinaTime(detail.data.loginDevice.loggedAt) : "—"],
             ].map(([label,value]) => <div key={label} className="rounded-lg border border-white/10 p-2"><dt className="text-ink-400">{label}</dt><dd className="mt-1 break-all text-ink-100">{value}</dd></div>)}
           </dl>
           <h3 className="mb-2 mt-4 text-sm text-ink-300">最近公开评论</h3>

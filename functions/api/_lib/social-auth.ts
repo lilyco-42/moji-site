@@ -1,3 +1,4 @@
+import { coarseLoginDevice, readLoginDevice } from "./login-device";
 import { sameMojiOrigin } from "./same-origin";
 import { reserveSignup } from "./registration-guard";
 import { Hono, type Context } from "hono";
@@ -82,7 +83,7 @@ function cookie(token: string, maxAge: number) {
   return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
 }
 
-async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}) {
+async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}, recordDevice=false) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const oldToken = sessionToken(c);
   const tokenHash = await sha256(token);
@@ -95,6 +96,10 @@ async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUse
   if (oldToken) statements.push(db.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(oldToken)));
   const [issued] = await db.batch(statements);
   if (guarding && !issued?.meta.changes) return c.json({ok:false,error:"此账号已被封禁"},403);
+  if (recordDevice && issued?.meta.changes) {
+    await db.prepare("UPDATE social_sessions SET device_summary=CASE WHEN token_hash=? THEN ? ELSE NULL END WHERE user_id=? AND (token_hash=? OR device_summary IS NOT NULL)")
+      .bind(tokenHash,JSON.stringify(coarseLoginDevice(c.req.header("user-agent"))),user.id,tokenHash).run().catch(()=>{});
+  }
   c.header("Set-Cookie", cookie(token, SESSION_AGE));
   return c.json({ ok: true, user, ...extra });
 }
@@ -142,7 +147,7 @@ async function readCredentials(c: Context<AuthEnv>, registering: boolean) {
   if (!password.length || encoder.encode(password).length > 128 || (registering && Array.from(password).length < 12)) {
     throw new Error("密码须至少 12 个字符，最多 128 字节");
   }
-  return { username, password, email: emailAddress("email" in raw ? raw.email : null) };
+  return { username, password, email: emailAddress("email" in raw ? raw.email : null), recordDevice: !registering && "recordDevice" in raw && raw.recordDevice===true };
 }
 
 function validOrigin(c: Context<AuthEnv>) {
@@ -234,7 +239,19 @@ export function createAuthRoutes() {
     if (!equalDigest(hash, user?.password_hash ?? "0".repeat(64)) || !user) {
       return c.json({ ok: false, error: "用户名或密码不正确" }, 401);
     }
-    return issueSession(c, db, { id: user.id, username: user.username });
+    return issueSession(c, db, { id: user.id, username: user.username },{},input.recordDevice);
+  });
+
+  auth.get("/login-device",async c=>{
+    const user=await getSocialUser(c);
+    if(!user)return c.json({error:"请先登录"},401);
+    return c.json({device:await readLoginDevice(c.env.DB!,user.id)});
+  });
+  auth.delete("/login-device",async c=>{
+    const user=await getSocialUser(c);
+    if(!user)return c.json({error:"请先登录"},401);
+    await c.env.DB!.prepare("UPDATE social_sessions SET device_summary=NULL WHERE user_id=? AND device_summary IS NOT NULL").bind(user.id).run();
+    return c.json({ok:true});
   });
 
   auth.post("/logout", async (c) => {
