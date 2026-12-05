@@ -1839,11 +1839,15 @@ app.get("/md/find", async (context) => {
     // 包含查询词但明显是衍生作 —— 这类必须丢掉，否则用户点进去看到的是一本 H 同人。
     const likeMain = (candidate: string) => {
       const value = candidate.trim();
-      const exact = value === mwTitle;
+      // 拉丁标题大小写不能当差异：用户打 `parasitize`、上游存的是 `Parasitize`，
+      // 按原串比会一路落到 404（这条实测过）。
+      const valueKey = value.toLowerCase();
+      const queryKey = mwTitle.toLowerCase();
+      const exact = valueKey === queryKey;
       // 正传经常是「查询词 + 副标题」（辉夜大小姐想让我告白 -天才们的恋爱头脑战-），
       // 前缀匹配因此不限长度；靠 exact > 前缀 > 包含 的打分把正传排到前面。
-      const prefix = value.startsWith(mwTitle);
-      const contained = value.includes(mwTitle) && value.length <= mwTitle.length + 6 && !/[\[【(（]/.test(value);
+      const prefix = valueKey.startsWith(queryKey);
+      const contained = valueKey.includes(queryKey) && value.length <= mwTitle.length + 6 && !/[\[【(（]/.test(value);
       // 同字异序也要留：「欺妻复欺妻」→「欺妻复妻欺」是同一部，字序被改过。
       const reordered = charOverlap(mwTitle, value) >= 0.999 && value.length <= mwTitle.length + 2;
       return exact || prefix || contained || reordered;
