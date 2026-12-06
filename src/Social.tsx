@@ -60,6 +60,9 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   const [password,setPassword]=useState("");
   const [email,setEmail]=useState("");
   const [code,setCode]=useState("");
+  const [resetMode,setResetMode]=useState(false);
+  const [resetCodeSent,setResetCodeSent]=useState(false);
+  const [resetNote,setResetNote]=useState("");
   const [emailNote,setEmailNote]=useState("");
   const [emailBusy,setEmailBusy]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -87,10 +90,27 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
       .finally(()=>{if(active)setReady(true);});
     return ()=>{active=false;};
   },[user,page]);
+  async function sendResetCode(){
+    setErr("");setResetNote("");
+    if(!email.trim()){setErr("请先填写账号绑定的邮箱。");return;}
+    setEmailBusy(true);
+    try{
+      const r=await api<{ok?:boolean;message?:string}>("/api/account/password/request","POST",{email:email.trim()});
+      setResetCodeSent(true);
+      setResetNote(r.message||"若该邮箱已绑定账号，重置验证码已发送（15 分钟内有效）。");
+    }catch(e){setErr((e as Error).message);}
+    finally{setEmailBusy(false);}
+  }
   async function submit(e:FormEvent){
-    e.preventDefault();setBusy(true);setErr("");
+    e.preventDefault();setBusy(true);setErr("");setResetNote("");
     try{
       if(user){await api("/api/account/logout","POST",{});account.setUser(null);setEmail("");setCode("");setEmailNote("");setPage(1);void account.refresh();}
+      else if(resetMode){
+        const d=await api<{user:User}>("/api/account/password/reset","POST",{email:email.trim(),code:code.trim(),newPassword:password});
+        account.setUser(d.user);
+        setResetMode(false);setResetCodeSent(false);setCode("");setEmail("");
+        void account.refresh();
+      }
       else {
         const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&account.emailEnabled?{email}:{}),...(!register&&recordDevice?{recordDevice:true}:{})});
         account.setUser(d.user);
@@ -114,10 +134,10 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
     <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
       <h1 className="flex items-center gap-2 text-[22px] font-semibold tracking-tight text-ink-100">
         {user ? <Bookmark size={19} aria-hidden="true" /> : <UserRound size={19} aria-hidden="true" />}
-        {user ? "我的收藏" : register ? "注册墨页账号" : "登录墨页"}
+        {user ? "我的收藏" : resetMode ? "重置密码" : register ? "注册墨页账号" : "登录墨页"}
       </h1>
       <p className="mt-1 text-sm text-ink-400">
-        {user ? "在这里继续阅读喜欢的作品。" : "登录后收藏作品、点赞，也可以和其他读者聊漫画。"}
+        {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后收藏作品、点赞，也可以和其他读者聊漫画。"}
       </p>
       {account.loading ? (
         <div className="mt-8"><Loading>正在检查登录…</Loading></div>
@@ -129,6 +149,33 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
               <span className="min-w-0 flex-1 truncate text-[13px] text-ink-300">@{user.username}</span>
               <button className={button + " shrink-0"} disabled={busy}>{busy ? "正在退出…" : "退出登录"}</button>
             </div>
+          ) : resetMode ? (
+            <>
+              <label className="block text-[13px] text-ink-300">
+                绑定邮箱
+                <div className="mt-1 flex gap-2">
+                  <input className={field + " mt-0 flex-1"} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" />
+                  <button type="button" className={button + " shrink-0"} disabled={emailBusy || busy} onClick={sendResetCode}>
+                    {emailBusy ? "发送中…" : resetCodeSent ? "重发验证码" : "发验证码"}
+                  </button>
+                </div>
+              </label>
+              <label className="block text-[13px] text-ink-300">
+                8 位邮箱验证码
+                <input className={field} value={code} onChange={e => setCode(e.target.value)} required minLength={8} maxLength={8} placeholder="输入邮件中的 8 位验证码" />
+              </label>
+              <label className="block text-[13px] text-ink-300">
+                新密码（至少 12 位）
+                <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" required minLength={12} maxLength={128} />
+              </label>
+              {resetNote && <p className="text-[12px] text-emerald-300">{resetNote}</p>}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button className={primary} disabled={busy}>{busy ? "提交中…" : "重置密码并登录"}</button>
+                <button type="button" className={button} disabled={busy} onClick={() => { setResetMode(false); setErr(""); setResetNote(""); }}>
+                  返回登录
+                </button>
+              </div>
+            </>
           ) : (
             <>
               <label className="block text-[13px] text-ink-300">
@@ -150,6 +197,11 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
                 <button type="button" className={button} disabled={busy} onClick={() => { setRegister(!register); setErr(""); }}>
                   {register ? "已有账号" : "创建账号"}
                 </button>
+                {!register && (
+                  <button type="button" className={button} disabled={busy} onClick={() => { setResetMode(true); setErr(""); setResetNote(""); }}>
+                    忘记密码
+                  </button>
+                )}
               </div>
             </>
           )}
