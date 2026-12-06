@@ -659,7 +659,9 @@ app.get("/search", (context) => {
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "5" }).toString();
+  // The mode only decides how long to wait; both run the same ranking.
+  // Partial results are no-store, so both modes can safely share one final result.
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), schema: "6" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
