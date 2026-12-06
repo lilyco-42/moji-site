@@ -1,3 +1,4 @@
+import {mergeSearchPasses} from "../shared/search-text.ts";
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
@@ -75,6 +76,7 @@ export function App() {
   });
   const [searchResult,setSearchResult]=useState<{term:string;hits:Entry[];failed:boolean;partial:boolean;full:boolean}|null>(null);
   const [fullSearchTerm,setFullSearchTerm]=useState<string|null>(null);
+  const [searchRetry,setSearchRetry]=useState(0);
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
   const account = useSocialAccount();
@@ -159,13 +161,25 @@ export function App() {
     const apply=(items:Entry[],failed=false,partial=false)=>{
       if(controller.signal.aborted)return;
       if(items.length)rememberEntries(items);
-      startTransition(()=>{if(!controller.signal.aborted)setSearchResult(previous=>fullSearch&&failed&&previous?.term===term?{...previous,full:true}:{term,hits:items,failed,partial,full:fullSearch});});
+      startTransition(()=>{if(!controller.signal.aborted)setSearchResult(previous=>{
+        if(fullSearch&&previous?.term===term){
+          if(failed)return {...previous,full:true,partial:true};
+          return {term,hits:mergeSearchPasses(previous.hits,items),failed:false,partial,full:true};
+        }
+        return {term,hits:items,failed,partial,full:fullSearch};
+      });});
     };
     void searchWithFallbackDetail(term,40,controller.signal,fullSearch)
       .then(({items,partial})=>apply(items,false,partial))
       .catch(()=>apply([],true));
     return ()=>controller.abort();
-  },[term,fullSearch]);
+  },[term,fullSearch,searchRetry]);
+  useEffect(()=>{
+    if(!term){setFullSearchTerm(null);return;}
+    if(!current?.partial||fullSearch||current.full)return;
+    const timer=window.setTimeout(()=>setFullSearchTerm(term),250);
+    return ()=>window.clearTimeout(timer);
+  },[term,current?.partial,current?.full,fullSearch]);
 
   const readableById = useMemo(() => {
     const map = new Map<string, ReadableSeries>();
@@ -280,7 +294,7 @@ export function App() {
               searchPending={searchPending}
               searchFailed={!!current?.failed}
               searchMorePending={searchMorePending}
-              onMoreSearch={current?.partial&&!fullSearch?()=>setFullSearchTerm(term):undefined}
+              onMoreSearch={current?.partial&&(!fullSearch||current.full)?()=>{if(fullSearch){setSearchResult(r=>r?{...r,full:false}:r);setSearchRetry(n=>n+1);}else setFullSearchTerm(term);}:undefined}
               hot={hot}
               onPick={onPick}
             />

@@ -1,3 +1,4 @@
+import {normalizeSearchText,searchWords} from "../../shared/search-text.ts";
 import {readableAliasRows} from "../../shared/readable-search.ts";
 import queryAliases from "../../shared/search-aliases.json" with { type: "json" };
 import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { type: "json" };
@@ -157,7 +158,8 @@ const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
   const aliases: Record<string,string> = queryAliases;
   const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
-  const mapped = Object.hasOwn(aliases,key) ? aliases[key] : undefined;
+  const normalized = normalizeSearchText(trimmed);
+  const mapped = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(aliases,normalized) ? aliases[normalized] : undefined;
   return mapped ?? trimmed;
 };
 
@@ -290,7 +292,8 @@ const bucketOf = (title: string): string => {
 
 // 与 src/data.ts 的 rank() 同一套权重：越靠前越高、词首更高、整词命中最高，最后用热度做微调。
 const scoreOf = (entry: AssetEntry, needle: string): number => {
-  const title = String(entry[1]).toLowerCase();
+  const rawTitle = String(entry[1]).toLowerCase();
+  const title = rawTitle.includes(needle)?rawTitle:normalizeSearchText(rawTitle);
   const at = title.indexOf(needle);
   if (at < 0) return 0;
   let score = 1000 - at * 4;
@@ -345,12 +348,12 @@ const markSearchPartial = (context: Context) => {
 };
 
 const assetSearch = async (context: Context, query: string, limit: number): Promise<AssetEntry[]> => {
-  const needle = query.toLowerCase();
-  const home = bucketOf(query);
-  const tokens = needle.match(/[a-z0-9]{3,}/g) ?? [];
+  const needle=normalizeSearchText(query)||query.toLowerCase();
+  const home=bucketOf(needle);
+  const tokens=searchWords(needle);
   const [homeShard, ...wordIndexes] = await Promise.all([
     assetJson<{ items: AssetEntry[] }>(context, "/search/" + home + ".json"),
-    ...tokens.slice(0, 3).map((token) => assetJson<Record<string, [string, number][]>>(context, "/search/words/" + token[0] + ".json")),
+    ...tokens.map((token) => assetJson<Record<string, [string, number][]>>(context, "/search/words/" + token[0] + ".json")),
   ]);
   if (homeShard === null || wordIndexes.some(index=>index === null)) markSearchPartial(context);
   const counted = new Map<string, number>();
@@ -626,7 +629,7 @@ const mwLocalSearch = async (context: Context, query: string, limit: number): Pr
 };
 
 const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeof row>[]> => {
-  const hits = await mwSearch(query);
+  const hits = await mwSearch(query,true);
   if (!hits.length) return [];
   return hits
     .map((hit, order) => ({ hit, order, score: mwScore(query, hit.title) }))
@@ -654,15 +657,17 @@ app.get("/search", (context) => {
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "3" }).toString();
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "4" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
 const search = async (context: Context, raw: string, limit: number, complete: boolean) => {
   const query = canonicalQuery(raw);
+  const normalized=normalizeSearchText(query)||query.toLowerCase();
+  const supplement=()=>normalized!==query.toLowerCase()?assetSearch(context,normalized,limit):Promise.resolve([] as Row[]);
   const aliases = aliasCatalogue as unknown as Record<string, Row[]>;
   const readableMatch=readableAliasRows(raw);
-  const pinned = Object.hasOwn(aliases,query.toLowerCase()) ? aliases[query.toLowerCase()] ?? [] : [];
+  const pinned = Object.hasOwn(aliases,normalized) ? aliases[normalized] ?? [] : [];
   const ranked=(mw:Row[],items:Row[])=>mergeRows([readableMatch,mw,items],limit,raw);
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
@@ -670,7 +675,8 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
   // 中文用原始词（别名表会把「海贼王」转成英文，那样漫蛙查不到）；
   // 拉丁词同样要查漫蛙——站里有大量英文标题的同人/短篇（`Parasitize`），
   // 只走静态分片会漏。命中质量由 mwScore 把关，跑题的会被打成 9 丢掉。
-  const mwTerm = raw.trim().length >= 2 ? raw.trim() : "";
+  const cleaned=raw.normalize("NFKC").replace(/^[\s!?.:《》「」]+|[\s!?.:《》「」]+$/gu,"").trim();
+  const mwTerm = cleaned.length >= 2 ? cleaned : "";
   // 保留全文索引和静态快照；外部实时来源只在结果稀少时是硬依赖。
   const indexed = mwTerm ? Promise.all([
     mwFullSearch(context, mwTerm, Math.min(24, limit)).catch(() => []),
@@ -678,14 +684,14 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
   ]) : Promise.resolve([[], []] as [Row[], Row[]]);
   const live = mwTerm ? mwEntries(mwTerm, Math.min(12, limit)).then(list =>
     DERIVATIVE.test(mwTerm) ? list : list.filter(entry => !DERIVATIVE.test(entry[1]) && !BRACKETED.test(entry[1])),
-  ).catch(() => []) : Promise.resolve([] as Row[]);
+  ).catch(() => null) : Promise.resolve([] as Row[]);
   const quickLive = softDeadline(live, SEARCH_OPTIONAL_LIVE_MS);
   const mergeLive = async (items: Row[]) => {
     const [full, local] = await indexed;
     const result = !complete && sufficientLocal([...full, ...local, ...items], raw, query, limit)
       ? await quickLive : {ready:true as const,value:await live};
-    const remote = result.ready ? result.value : [];
-    if (!result.ready) {
+    const remote = result.ready ? result.value??[] : [];
+    if (!result.ready || result.value===null) {
       markSearchPartial(context);
     }
         const merged = keepSearchCovers([...full, ...local, ...remote]);
@@ -714,7 +720,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       api.headers,
     );
     if (items) {
-      const local = keepSearchCovers([...items.map(row), ...pinned]);
+      const local = keepSearchCovers([...items.map(row), ...pinned, ...await supplement()]);
       const mw = await mergeLive(local);
       return context.json({ items: ranked(mw,local), mode: "rpc", backend: "postgres" });
     }
@@ -769,7 +775,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       contains.results.map(row).forEach(push);
       mode = "prefix+contains";
     }
-    const local = keepSearchCovers([...items, ...pinned]);
+    const local = keepSearchCovers([...items, ...pinned, ...await supplement()]);
     const mw = await mergeLive(local);
     // 与静态分支一致：按标题贴合度重排，别让漫蛙组整组压在正传前面。
     return context.json({
@@ -1479,17 +1485,21 @@ const mwScore = (query: string, title: string): number => {
   return 9;
 };
 
-const mwSearch = async (keyword: string): Promise<MwHit[]> => {
+const mwSearch = async (keyword: string, requireSource = false): Promise<MwHit[]> => {
   const term = keyword.trim();
   if (term.length < 2) return [];
-  const cacheKey = new Request("https://moji.internal/mw-search/" + encodeURIComponent(term.toLowerCase()));
+  const cacheKey = new Request("https://moji.internal/mw-search/v2/" + encodeURIComponent(term.toLowerCase()));
   const cached = await caches.default.match(cacheKey);
   if (cached) return (await cached.json()) as MwHit[];
   const data = await mwJson<{ list?: Record<string, unknown>[] }>(
     "/api/search?type=mh&page=1&pageSize=20&keyword=" + encodeURIComponent(term),
   );
+  if (!Array.isArray(data?.list)){
+    if(requireSource)throw new Error("catalogue source unavailable");
+    return [];
+  }
   const out: MwHit[] = [];
-  for (const row of data?.list ?? []) {
+  for (const row of data.list) {
     const id = Number(row.id);
     if (!id) continue;
     out.push({

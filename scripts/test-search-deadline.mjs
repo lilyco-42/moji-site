@@ -50,3 +50,16 @@ try {
   globalThis.fetch=async()=>Response.json({items:[["other","Related title",2000,0,"","kitsu"]]});
   assert.deepEqual((await searchWithFallbackDetail("PEPPER CARROT")).items.map(row=>row[0]),["pepper-carrot","other"]);
 } finally {globalThis.fetch=originalFetch;}
+const {normalizeSearchText,searchWords,mergeSearchPasses}=await import("../shared/search-text.ts");
+for(const [input,key] of [
+  ["ＡＴＴＡＣＫ　ＯＮ　ＴＩＴＡＮ！","attack on titan"],["Bécassine","becassine"],["Pepper&Carrot","pepper and carrot"],
+  ["ONE—PIECE","one piece"],["《葬送的芙莉莲》","葬送的芙莉莲"],["がっこう","がっこう"],
+])assert.equal(normalizeSearchText(input),key,input);
+assert.equal(searchWords("one fantasy adventure school another long title query").length,6);
+assert.equal(searchWords("attack attack on titan").length,2);
+assert.deepEqual(mergeSearchPasses([owned,other],[first,["mw-3","Extra",0,0,"","manwa"]]).map(row=>[row[0],row[4]]),
+[["mw-1","/api/md/img/example"],["mw-2","image"],["mw-3",""]]);
+try {
+  globalThis.fetch=async()=>new Response(null,{status:503});
+  await assert.rejects(searchWithFallbackDetail("One Piece",40,undefined,true),/full search unavailable/);
+} finally {globalThis.fetch=originalFetch;}

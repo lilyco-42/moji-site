@@ -1,3 +1,4 @@
+import {normalizeSearchText} from "../shared/search-text.ts";
 // 把 catalog.json 切成两类检索分片，写进 public/search/。
 // 目的：Functions 不可用（D1 读额度耗尽 / Supabase 未配置）时，前端仍能对十万部目录做完整搜索，
 // 而且每次只拉一两个小文件（首字母分片 + 词索引），不把 9.4 MB 的整表塞给浏览器。
@@ -86,7 +87,7 @@ const bucketOf = (title) => {
 
 const groups = new Map();
 for (const item of source.items) {
-  const key = bucketOf(item[1]);
+  const key = bucketOf(normalizeSearchText(item[1])||item[1]);
   if (!groups.has(key)) groups.set(key, []);
   groups.get(key).push(item);
 }
@@ -107,12 +108,12 @@ for (const key of keys) {
 
 // ---- 词索引 ----
 // 只收长度 ≥ 3 的拉丁词：2 字母词（to / of / no）命中面太大，靠首字母分片就够了。
-const WORDS_PER_TERM = 12;
+const WORDS_PER_TERM = 56;
 const popularity = new Map(source.items.map((item) => [item[0], item[3] ?? 0]));
 const terms = new Map();
 for (const item of source.items) {
   const seen = new Set();
-  for (const token of String(item[1] ?? "").toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+  for (const token of normalizeSearchText(item[1] ?? "").match(/[a-z0-9]+/g) ?? []) {
     if (token.length < 3 || seen.has(token)) continue;
     seen.add(token);
     if (!terms.has(token)) terms.set(token, new Set());

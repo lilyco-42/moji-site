@@ -1,3 +1,4 @@
+import {normalizeSearchText,searchWords} from "../shared/search-text.ts";
 import {readableAliasRows} from "../shared/readable-search.ts";
 import queryAliases from "../shared/search-aliases.json" with { type: "json" };
 // 站点数据层：优先走 Pages Functions + D1（/api/*），失败时退回静态 catalog.json。
@@ -100,6 +101,7 @@ export async function searchWithFallbackDetail(query: string, limit = 40, signal
   if (signal?.aborted || !query.trim()) return empty;
   const result = await serverSearch(query, limit, signal, complete);
   if (signal?.aborted) return empty;
+  if(complete&&!result)throw new Error("full search unavailable");
   const readable=readableAliasRows(query);
   if (result?.items.length) {
     const present=new Set(result.items.map(row=>row[0]));
@@ -145,7 +147,8 @@ const canonicalQuery = (query: string): string => {
   const trimmed = query.trim();
   const aliases: Record<string,string> = queryAliases;
   const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
-  return Object.hasOwn(aliases,key) ? aliases[key]! : trimmed;
+  const normalized=normalizeSearchText(trimmed);
+  return Object.hasOwn(aliases,key) ? aliases[key]! : Object.hasOwn(aliases, normalized) ? aliases[normalized]! : trimmed;
 };
 
 // 与 scripts/build-search-shards.mjs 的 bucketOf 保持一致：改这里必须同步改脚本。
@@ -209,7 +212,8 @@ export function loadHot(): Promise<Entry[]> {
 function rank(entries: Entry[], needle: string, limit: number): Entry[] {
   const hits: { entry: Entry; score: number }[] = [];
   for (const entry of entries) {
-    const title = entry[1].toLowerCase();
+    const rawTitle=entry[1].toLowerCase();
+    const title=rawTitle.includes(needle)?rawTitle:normalizeSearchText(rawTitle);
     const at = title.indexOf(needle);
     if (at < 0) continue;
     let score = 1000 - at * 4;
@@ -225,7 +229,7 @@ function rank(entries: Entry[], needle: string, limit: number): Entry[] {
 
 // 旧接口：整表内存检索，仍被 /catalog-lite.json 路径使用。
 export function localSearch(catalog: Catalog, query: string, limit = 40): Entry[] {
-  const needle = canonicalQuery(query).toLowerCase();
+  const needle=normalizeSearchText(canonicalQuery(query));
   if (!needle) return [];
   return rank(catalog.items, needle, limit);
 }
@@ -352,7 +356,7 @@ const termPostings = async (term: string): Promise<Posting[]> => {
 // 取候选：单词直接用它的 postings；多词优先取交集（搜 "old doc" 应给 Old Doc Yak），
 // 交集为空再退化成并集，按命中的词数排序。
 async function wordCandidates(query: string, cap = 48): Promise<Posting[]> {
-  const tokens = [...new Set((query.match(/[a-z0-9]+/g) ?? []).filter((token) => token.length >= 3))];
+  const tokens=searchWords(query);
   if (!tokens.length) return [];
   const lists = await Promise.all(tokens.map((token) => termPostings(token)));
   if (lists.some((list) => list.length === 0)) return lists[0] ?? [];
@@ -485,7 +489,7 @@ export async function localSearchCjk(query: string, limit = 40): Promise<Entry[]
 // 分片检索升级版：词索引给候选 → 首字符分片解引用 → 统一打分。
 // 纯 CJK 或短于 3 字符的查询没有词条，直接走单桶分片。
 export async function localSearchWords(query: string, limit = 40): Promise<Entry[]> {
-  const needle = canonicalQuery(query).toLowerCase();
+  const needle=normalizeSearchText(canonicalQuery(query));
   if (!needle) return [];
   // 纯中文查询走二元组索引；拉丁查询仍用词索引。
   if (/[\u4e00-\u9fff]/.test(needle)) {
