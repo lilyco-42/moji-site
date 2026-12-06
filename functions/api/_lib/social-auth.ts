@@ -4,7 +4,7 @@ import { reserveSignup } from "./registration-guard";
 import { Hono, type Context } from "hono";
 
 import { bodyLimit } from "hono/body-limit";
-import { emailAddress, emailEnabled, emailState, sendEmailCode, verifyEmailCode, type EmailBindings } from "./social-email";
+import { consumePasswordResetCode, emailAddress, emailEnabled, emailState, sendEmailCode, sendPasswordResetCode, verifyEmailCode, type EmailBindings } from "./social-email";
 
 import { moderationEnabled, type ModerationBindings } from "./social-admin-moderation";
 
@@ -220,6 +220,15 @@ export function createAuthRoutes() {
   const auth = new Hono<AuthEnv>();
   auth.use("*", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
+    const origin = c.req.header("origin");
+    if (origin === "https://cutout.lilyco42.top") {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Access-Control-Allow-Credentials", "true");
+      c.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      c.header("Access-Control-Allow-Headers", "Content-Type");
+      c.header("Vary", "Origin");
+      if (c.req.method === "OPTIONS") return c.body(null, 204);
+    }
     if (!c.env.DB) return c.json({ ok: false, error: "账号服务暂不可用" }, 503);
     if (c.req.method !== "GET" && !validOrigin(c)) return c.json({ ok: false, error: "仅接受站内操作" }, 403);
     await next();
@@ -304,6 +313,40 @@ export function createAuthRoutes() {
     if(!user)return c.json({error:"请先登录"},401);
     await c.env.DB!.prepare("UPDATE social_sessions SET device_summary=NULL WHERE user_id=? AND device_summary IS NOT NULL").bind(user.id).run();
     return c.json({ok:true});
+  });
+
+  auth.use("/password/*", bodyLimit({maxSize:1024,onError:c=>c.json({ok:false,error:"请求过长"},413)}));
+  auth.post("/password/request", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const email = emailAddress(body?.email);
+    if (!email) return c.json({ ok: false, error: "请输入有效的绑定邮箱" }, 400);
+    const r = await sendPasswordResetCode(c.env, email);
+    return r.ok
+      ? c.json({ ok: true, message: "若该邮箱已绑定账号，重置验证码已发送（15 分钟内有效）" })
+      : c.json({ ok: false, error: r.error }, r.status);
+  });
+
+  auth.post("/password/reset", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const email = emailAddress(body?.email);
+    const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
+    if (!email) return c.json({ ok: false, error: "请输入有效的绑定邮箱" }, 400);
+    if (Array.from(newPassword).length < 12 || encoder.encode(newPassword).length > 128) {
+      return c.json({ ok: false, error: "新密码须至少 12 个字符，最多 128 字节" }, 400);
+    }
+    const verified = await consumePasswordResetCode(c.env, email, body?.code);
+    if (!verified.ok) return c.json({ ok: false, error: verified.error }, verified.status);
+    const db = c.env.DB!;
+    const user = await db.prepare("SELECT id, username FROM social_users WHERE id=?")
+      .bind(verified.userId).first<PublicUser>();
+    if (!user) return c.json({ ok: false, error: "账号不存在" }, 404);
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const hash = await passwordHash(newPassword, salt);
+    await db.batch([
+      db.prepare("UPDATE social_users SET password_hash=?, salt=? WHERE id=?").bind(hash, salt, user.id),
+      db.prepare("DELETE FROM social_sessions WHERE user_id=?").bind(user.id),
+    ]);
+    return issueSession(c, db, user, { reset: true });
   });
 
   auth.post("/logout", async (c) => {
