@@ -17,6 +17,7 @@ type PublicUser = { id: string; username: string };
 type UserRow = PublicUser & { password_hash: string; salt: string };
 
 const COOKIE = "__Host-moji_session";
+const SSO_COOKIE = "lilyco_session";
 const SESSION_AGE = 7 * 24 * 60 * 60;
 const BODY_LIMIT = 2048;
 const HASH_ITERATIONS = 100_000;
@@ -58,13 +59,18 @@ function equalDigest(given: string, stored: string) {
 
 function sessionToken(c: SessionContext) {
   const raw = c.req.header("Cookie") ?? "";
+  let sso: string | null = null;
   for (const field of raw.split(";")) {
     const pair = field.trim();
-    if (!pair.startsWith(COOKIE + "=")) continue;
-    const token = pair.slice(COOKIE.length + 1);
-    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+    if (pair.startsWith(COOKIE + "=")) {
+      const token = pair.slice(COOKIE.length + 1);
+      if (/^[a-f0-9]{64}$/.test(token)) return token;
+    } else if (pair.startsWith(SSO_COOKIE + "=")) {
+      const token = pair.slice(SSO_COOKIE.length + 1);
+      if (/^[a-f0-9]{64}$/.test(token)) sso = token;
+    }
   }
-  return null;
+  return sso;
 }
 
 export async function getSocialUser(c: SessionContext): Promise<PublicUser | null> {
@@ -81,6 +87,23 @@ export async function getSocialUser(c: SessionContext): Promise<PublicUser | nul
 
 function cookie(token: string, maxAge: number) {
   return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
+}
+
+function ssoCookie(reqUrl: string, token: string, maxAge: number) {
+  let host = "";
+  try {
+    host = new URL(reqUrl).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  if (host !== "lilyco42.top" && !host.endsWith(".lilyco42.top")) return null;
+  return SSO_COOKIE + "=" + token + "; Domain=.lilyco42.top; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Lax";
+}
+
+function setSessionCookies(c: Context<AuthEnv>, token: string, maxAge: number) {
+  c.header("Set-Cookie", cookie(token, maxAge));
+  const shared = ssoCookie(c.req.url, token, maxAge);
+  if (shared) c.header("Set-Cookie", shared, { append: true });
 }
 
 async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}, recordDevice=false) {
@@ -100,7 +123,7 @@ async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUse
     await db.prepare("UPDATE social_sessions SET device_summary=CASE WHEN token_hash=? THEN ? ELSE NULL END WHERE user_id=? AND (token_hash=? OR device_summary IS NOT NULL)")
       .bind(tokenHash,JSON.stringify(coarseLoginDevice(c.req.header("user-agent"))),user.id,tokenHash).run().catch(()=>{});
   }
-  c.header("Set-Cookie", cookie(token, SESSION_AGE));
+  setSessionCookies(c, token, SESSION_AGE);
   return c.json({ ok: true, user, ...extra });
 }
 
@@ -257,7 +280,7 @@ export function createAuthRoutes() {
   auth.post("/logout", async (c) => {
     const token = sessionToken(c);
     if (token) await c.env.DB!.prepare("DELETE FROM social_sessions WHERE token_hash=?").bind(await sha256(token)).run();
-    c.header("Set-Cookie", cookie("", 0));
+    setSessionCookies(c, "", 0);
     return c.json({ ok: true });
   });
 
