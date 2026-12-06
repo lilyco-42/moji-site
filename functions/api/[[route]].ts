@@ -1,3 +1,4 @@
+import {readableAliasRows} from "../../shared/readable-search.ts";
 import queryAliases from "../../shared/search-aliases.json" with { type: "json" };
 import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { type: "json" };
 import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
@@ -653,14 +654,16 @@ app.get("/search", (context) => {
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "2" }).toString();
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "3" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
 const search = async (context: Context, raw: string, limit: number, complete: boolean) => {
   const query = canonicalQuery(raw);
   const aliases = aliasCatalogue as unknown as Record<string, Row[]>;
+  const readableMatch=readableAliasRows(raw);
   const pinned = Object.hasOwn(aliases,query.toLowerCase()) ? aliases[query.toLowerCase()] ?? [] : [];
+  const ranked=(mw:Row[],items:Row[])=>mergeRows([readableMatch,mw,items],limit,raw);
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
   // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。
@@ -713,7 +716,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     if (items) {
       const local = keepSearchCovers([...items.map(row), ...pinned]);
       const mw = await mergeLive(local);
-      return context.json({ items: mergeRows([mw, local], limit, raw), mode: "rpc", backend: "postgres" });
+      return context.json({ items: ranked(mw,local), mode: "rpc", backend: "postgres" });
     }
   }
   const safe = escape(query.toLowerCase());
@@ -721,7 +724,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
     const mw = await mergeLive(items);
     return context.json({
-      items: mergeRows([mw, items], limit, raw),
+      items: ranked(mw,items),
       mode: mw.length ? "static+manwa" : "static",
       backend: "static",
     });
@@ -770,7 +773,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     const mw = await mergeLive(local);
     // 与静态分支一致：按标题贴合度重排，别让漫蛙组整组压在正传前面。
     return context.json({
-      items: mergeRows([mw, local], limit, raw),
+      items: ranked(mw,local),
       mode: mw.length ? mode + "+manwa" : mode,
       backend: "d1",
     });
@@ -779,7 +782,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     tripDb(String(error));
     const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
     const mw = await mergeLive(items);
-    return context.json({ items: mergeRows([mw, items], limit, raw), mode: mw.length ? "static+manwa" : "static", backend: "static" });
+    return context.json({ items: ranked(mw,items), mode: mw.length ? "static+manwa" : "static", backend: "static" });
   }
 };
 

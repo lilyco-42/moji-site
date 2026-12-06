@@ -40,3 +40,13 @@ try {
   assert.equal(calls.length,2);
   console.log("Search browser fetch: partial signal, complete query and aborted request passed");
 } finally {globalThis.fetch=originalFetch;}
+
+try {
+  globalThis.fetch=async path=>{
+    assert.match(path,/^\/api\/search\?/,"offline curated alias must not request a full catalogue");
+    return new Response(null,{status:503});
+  };
+  assert.equal((await searchWithFallbackDetail("Pepper & Carrot")).items[0]?.[0],"pepper-carrot");
+  globalThis.fetch=async()=>Response.json({items:[["other","Related title",2000,0,"","kitsu"]]});
+  assert.deepEqual((await searchWithFallbackDetail("PEPPER CARROT")).items.map(row=>row[0]),["pepper-carrot","other"]);
+} finally {globalThis.fetch=originalFetch;}

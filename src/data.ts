@@ -1,3 +1,4 @@
+import {readableAliasRows} from "../shared/readable-search.ts";
 import queryAliases from "../shared/search-aliases.json" with { type: "json" };
 // 站点数据层：优先走 Pages Functions + D1（/api/*），失败时退回静态 catalog.json。
 
@@ -99,7 +100,13 @@ export async function searchWithFallbackDetail(query: string, limit = 40, signal
   if (signal?.aborted || !query.trim()) return empty;
   const result = await serverSearch(query, limit, signal, complete);
   if (signal?.aborted) return empty;
-  if (result?.items.length) return result;
+  const readable=readableAliasRows(query);
+  if (result?.items.length) {
+    const present=new Set(result.items.map(row=>row[0]));
+    const add=readable.filter(row=>!present.has(row[0]));
+    return add.length?{...result,items:[...add,...result.items].slice(0,limit)}:result;
+  }
+  if(readable.length)return {items:readable.slice(0,limit),partial:result?.partial??false};
   const fallback = await localSearchWords(query, limit);
   return signal?.aborted ? empty : {items:fallback,partial:false};
 }
