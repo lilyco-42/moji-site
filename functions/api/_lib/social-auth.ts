@@ -57,52 +57,72 @@ function equalDigest(given: string, stored: string) {
   return different === 0;
 }
 
-function sessionToken(c: SessionContext) {
+function sessionTokens(c: SessionContext): string[] {
   const raw = c.req.header("Cookie") ?? "";
-  let sso: string | null = null;
+  const out: string[] = [];
   for (const field of raw.split(";")) {
     const pair = field.trim();
     if (pair.startsWith(COOKIE + "=")) {
       const token = pair.slice(COOKIE.length + 1);
-      if (/^[a-f0-9]{64}$/.test(token)) return token;
+      if (/^[a-f0-9]{64}$/.test(token) && !out.includes(token)) out.push(token);
     } else if (pair.startsWith(SSO_COOKIE + "=")) {
       const token = pair.slice(SSO_COOKIE.length + 1);
-      if (/^[a-f0-9]{64}$/.test(token)) sso = token;
+      if (/^[a-f0-9]{64}$/.test(token) && !out.includes(token)) out.push(token);
     }
   }
-  return sso;
+  return out;
+}
+
+function sessionToken(c: SessionContext) {
+  return sessionTokens(c)[0] ?? null;
 }
 
 export async function getSocialUser(c: SessionContext): Promise<PublicUser | null> {
-  const token = sessionToken(c);
-  if (!token || !c.env.DB) return null;
-  const now = seconds(), tokenHash = await sha256(token);
+  const tokens = sessionTokens(c);
+  if (!tokens.length || !c.env.DB) return null;
+  const now = seconds();
+  const hashes = await Promise.all(tokens.map((t) => sha256(t)));
   const guarding = moderationEnabled(c.env);
+  const placeholders = hashes.map(() => "?").join(",");
   const statement = c.env.DB.prepare(
-    "SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?" +
-    (guarding ? " AND NOT EXISTS (SELECT 1 FROM moji_social_user_bans b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?))" : ""),
+    `SELECT u.id, u.username FROM social_sessions s JOIN social_users u ON u.id=s.user_id WHERE s.token_hash IN (${placeholders}) AND s.expires_at>?` +
+    (guarding ? " AND NOT EXISTS (SELECT 1 FROM moji_social_user_bans b WHERE b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>?))" : "") +
+    " ORDER BY s.expires_at DESC LIMIT 1",
   );
-  return (guarding ? statement.bind(tokenHash,now,now) : statement.bind(tokenHash,now)).first<PublicUser>();
+  return (guarding ? statement.bind(...hashes, now, now) : statement.bind(...hashes, now)).first<PublicUser>();
 }
 
 function cookie(token: string, maxAge: number) {
   return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
 }
 
-function ssoCookie(reqUrl: string, token: string, maxAge: number) {
+function ssoCookie(c: Context<AuthEnv>, token: string, maxAge: number) {
   let host = "";
+  let originHost = "";
   try {
-    host = new URL(reqUrl).hostname.toLowerCase();
+    host = new URL(c.req.url).hostname.toLowerCase();
   } catch {
     host = "";
   }
-  if (host !== "lilyco42.top" && !host.endsWith(".lilyco42.top")) return null;
+  try {
+    const origin = c.req.header("origin");
+    if (origin) originHost = new URL(origin).hostname.toLowerCase();
+  } catch {
+    originHost = "";
+  }
+  const isLilyco =
+    host === "lilyco42.top" ||
+    host.endsWith(".lilyco42.top") ||
+    host === "moji-1cx.pages.dev" ||
+    originHost === "lilyco42.top" ||
+    originHost.endsWith(".lilyco42.top");
+  if (!isLilyco) return null;
   return SSO_COOKIE + "=" + token + "; Domain=.lilyco42.top; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Lax";
 }
 
 function setSessionCookies(c: Context<AuthEnv>, token: string, maxAge: number) {
   c.header("Set-Cookie", cookie(token, maxAge));
-  const shared = ssoCookie(c.req.url, token, maxAge);
+  const shared = ssoCookie(c, token, maxAge);
   if (shared) c.header("Set-Cookie", shared, { append: true });
 }
 
@@ -208,6 +228,15 @@ export function createAuthRoutes() {
 
   auth.get("/session", async c => {
     const user=await getSocialUser(c);
+    if (user) {
+      const rawCookie = c.req.header("Cookie") ?? "";
+      const hasSso = rawCookie.split(";").some((p) => p.trim().startsWith(SSO_COOKIE + "="));
+      const tok = sessionToken(c);
+      if (!hasSso && tok) {
+        const shared = ssoCookie(c, tok, SESSION_AGE);
+        if (shared) c.header("Set-Cookie", shared);
+      }
+    }
     const state=user ? await emailState(c.env,user.id) : {email:null,pendingEmail:null};
     return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),...state});
   });
