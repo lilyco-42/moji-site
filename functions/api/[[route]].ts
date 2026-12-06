@@ -1,4 +1,5 @@
-import {normalizeSearchText,searchWords} from "../../shared/search-text.ts";
+import sourceTitles from "../../shared/search-source-titles.json" with { type: "json" };
+import {normalizeSearchText,searchWords,respectsMixedSearch} from "../../shared/search-text.ts";
 import {readableAliasRows} from "../../shared/readable-search.ts";
 import queryAliases from "../../shared/search-aliases.json" with { type: "json" };
 import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { type: "json" };
@@ -160,7 +161,8 @@ const canonicalQuery = (query: string): string => {
   const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
   const normalized = normalizeSearchText(trimmed);
   const mapped = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(aliases,normalized) ? aliases[normalized] : undefined;
-  return mapped ?? trimmed;
+  const external: Record<string,string> = sourceTitles;
+  return mapped ?? (Object.hasOwn(external,normalized) ? external[normalized] : undefined) ?? trimmed;
 };
 
 const manwaQuery = (query: string): string => {
@@ -651,13 +653,13 @@ const mwEntries = async (query: string, limit: number): Promise<ReturnType<typeo
 app.get("/search", (context) => {
   const typed = (context.req.query("q") ?? "").trim();
   // Preserve links shared with the missing character in this title.
-  const raw = typed === "葬送的芙莲" ? "葬送的芙莉莲" : typed;
+  const raw = typed === "葬送的芙莲" ? "葬送的芙莉莲" : normalizeSearchText(typed)||typed;
   const limit = clamp(context.req.query("limit"), 24);
   // 同一个查询 2 分钟内结果稳定：命中边缘缓存后不再回源、不再查 D1、不再解分片。
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "4" }).toString();
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), complete: complete ? "1" : "0", schema: "5" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
@@ -668,7 +670,12 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
   const aliases = aliasCatalogue as unknown as Record<string, Row[]>;
   const readableMatch=readableAliasRows(raw);
   const pinned = Object.hasOwn(aliases,normalized) ? aliases[normalized] ?? [] : [];
-  const ranked=(mw:Row[],items:Row[])=>mergeRows([readableMatch,mw,items],limit,raw);
+  const externalAlias=Object.hasOwn(sourceTitles,raw)&&!Object.hasOwn(queryAliases,raw);
+  const ranked=(mw:Row[],items:Row[])=>{
+    const groups=[readableMatch,mw,items];
+    return mergeRows(query===raw?groups.map(rows=>rows.filter(row=>respectsMixedSearch(raw,row[1]))):groups,
+      limit,externalAlias?query:raw);
+  };
   if (query.length < 2) return context.json({ items: [], mode: "prefix" });
   // 中文查询并行拉漫蛙。注意用原始词而不是 canonicalQuery 的结果：
   // 「咒术回战」「海贼王」会被别名表转成英文，那样漫蛙那边就查不到了。

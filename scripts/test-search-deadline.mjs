@@ -63,3 +63,9 @@ try {
   globalThis.fetch=async()=>new Response(null,{status:503});
   await assert.rejects(searchWithFallbackDetail("One Piece",40,undefined,true),/full search unavailable/);
 } finally {globalThis.fetch=originalFetch;}
+const {respectsMixedSearch}=await import("../shared/search-text.ts");
+assert.equal(respectsMixedSearch("不存在xyz1234","河门——不存在的神圣"),false);
+assert.equal(respectsMixedSearch("漫画 abc123","漫画 ABC123"),true);
+const externalTitles=JSON.parse((await import("node:fs")).readFileSync(new URL("../shared/search-source-titles.json",import.meta.url),"utf8"));
+assert.equal(externalTitles["shingeki no kyojin"],"attack on titan");
+assert.equal(externalTitles["sousou no frieren"],"frieren");

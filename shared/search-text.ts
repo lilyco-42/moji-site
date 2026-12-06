@@ -20,3 +20,12 @@ export function mergeSearchPasses<T extends readonly [string,...unknown[]]>(firs
   }
   return [...rows.values()];
 }
+
+// Character-based CJK matching must not silently discard a typed Latin code.
+export function respectsMixedSearch(query:string,title:string):boolean{
+  if(!/\p{Script=Han}/u.test(query))return true;
+  const words=query.match(/[a-z0-9]{3,}/g);
+  if(!words?.length)return true;
+  const haystack=normalizeSearchText(title);
+  return words.every(word=>haystack.includes(word));
+}

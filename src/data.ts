@@ -1,4 +1,5 @@
-import {normalizeSearchText,searchWords} from "../shared/search-text.ts";
+import sourceTitles from "../shared/search-source-titles.json" with { type: "json" };
+import {normalizeSearchText,searchWords,respectsMixedSearch} from "../shared/search-text.ts";
 import {readableAliasRows} from "../shared/readable-search.ts";
 import queryAliases from "../shared/search-aliases.json" with { type: "json" };
 // 站点数据层：优先走 Pages Functions + D1（/api/*），失败时退回静态 catalog.json。
@@ -148,7 +149,8 @@ const canonicalQuery = (query: string): string => {
   const aliases: Record<string,string> = queryAliases;
   const key = Object.hasOwn(aliases,trimmed) ? trimmed : trimmed.toLowerCase();
   const normalized=normalizeSearchText(trimmed);
-  return Object.hasOwn(aliases,key) ? aliases[key]! : Object.hasOwn(aliases, normalized) ? aliases[normalized]! : trimmed;
+  const external: Record<string,string> = sourceTitles;
+  return Object.hasOwn(aliases,key) ? aliases[key]! : Object.hasOwn(aliases, normalized) ? aliases[normalized]! : Object.hasOwn(external,normalized) ? external[normalized]! : trimmed;
 };
 
 // 与 scripts/build-search-shards.mjs 的 bucketOf 保持一致：改这里必须同步改脚本。
@@ -494,7 +496,7 @@ export async function localSearchWords(query: string, limit = 40): Promise<Entry
   // 纯中文查询走二元组索引；拉丁查询仍用词索引。
   if (/[\u4e00-\u9fff]/.test(needle)) {
     const cjk = await localSearchCjk(needle, limit);
-    if (cjk.length) return cjk;
+    if (cjk.length) return cjk.filter(row=>respectsMixedSearch(needle,row[1]));
   }
   const home = shardBucket(needle);
   const [shard, postings] = await Promise.all([
