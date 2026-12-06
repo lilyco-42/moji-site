@@ -277,17 +277,20 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
     return true;
   }
   return (
-    <CommunitySection title="作品互动">
+    <CommunitySection
+      title="作品互动"
+      aside={!user ? <a href="#/account" className="row inline-flex min-h-9 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">游客仅可浏览 · 去登录<ChevronRight size={14} aria-hidden="true" /></a> : undefined}
+    >
       <div className="flex flex-wrap items-center gap-2 px-1">
-        <button type="button" aria-pressed={state?.liked ?? false} className={button + (state?.liked ? activeButton : "")}
+        <button type="button" aria-pressed={state?.liked ?? false} className={button + (state?.liked ? activeButton : "") + (!user ? " opacity-60" : "")}
           disabled={busy || !state} onClick={() => void write("/reaction/like", "PUT", { active: !state?.liked })}>
           <Heart size={16} fill={state?.liked ? "currentColor" : "none"} aria-hidden="true" />
-          {state?.liked ? "已点赞" : "点赞"}{state ? <span className="tabular-nums text-ink-400">{state.likes}</span> : null}
+          {!user ? "登录后点赞" : state?.liked ? "已点赞" : "点赞"}{state ? <span className="tabular-nums text-ink-400">{state.likes}</span> : null}
         </button>
-        <button type="button" aria-pressed={state?.favorited ?? false} className={button + (state?.favorited ? activeButton : "")}
+        <button type="button" aria-pressed={state?.favorited ?? false} className={button + (state?.favorited ? activeButton : "") + (!user ? " opacity-60" : "")}
           disabled={busy || !state} onClick={() => void write("/reaction/favorite", "PUT", { active: !state?.favorited })}>
           <Bookmark size={16} fill={state?.favorited ? "currentColor" : "none"} aria-hidden="true" />
-          {state?.favorited ? "已收藏" : "收藏"}
+          {!user ? "登录后收藏" : state?.favorited ? "已收藏" : "收藏"}
         </button>
       </div>
 
