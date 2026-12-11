@@ -199,7 +199,7 @@ app.get("/authorize", async c => {
     ]);
     if (result[1].meta.changes === 1) return c.redirect(target + "?" + new URLSearchParams({code,state}),303);
   }
-  return c.redirect(origin + "/lilyco-account.html?" + new URLSearchParams({
+  return c.redirect(origin + "/lilyco-account?" + new URLSearchParams({
     client_id:client,state,code_challenge:challenge,
   }),303);
 });
