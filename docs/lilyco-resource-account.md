@@ -21,3 +21,14 @@ to retain account UUIDs.
 Run `node scripts/test-lilyco-issuer.mjs` for the Cloudflare runtime and D1
 checks. Run `node scripts/test-lilyco-account.mjs` to check that Moji links an
 old profile only when its existing session authorizes the link.
+
+Moji and Cutout resolve each issuer UUID to the same existing community profile
+using `lilyco_resource_community_links` in D1. The independent community
+PostgreSQL runtime role only uses its existing tables. An existing signed-in
+profile can be linked explicitly, otherwise a new profile is created. The
+unique D1 mapping prevents two accounts from claiming the same legacy profile.
+
+Deploy the issuer and Moji through their normal Pages build. After Cutout's
+resource account integration reaches its main branch, run the
+`Deploy Cutout Pages` workflow on the Moji main branch. Its credentials stay in
+the repository that already manages Cloudflare Pages.

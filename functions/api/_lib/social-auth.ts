@@ -275,12 +275,13 @@ export function createAuthRoutes() {
     if (!lilycoAccountEnabled(c.env)) return c.notFound();
     c.header("Referrer-Policy", "no-referrer");
     const current = await getSocialUser(c);
-    const subject = await acceptLilycoLogin(c.req.url, c.req.header("Cookie"), current).catch(() => null);
+    const links = c.env.MOJI_CATALOG_DB ?? c.env.DB!;
+    const subject = await acceptLilycoLogin(links, c.req.url, c.req.header("Cookie"), current).catch(() => null);
     if (!subject) {
       c.header("Set-Cookie", pendingHeader("", 0));
       return c.redirect("/?account_error=lilyco#/account", 303);
     }
-    const user = await findOrLinkLilycoAccount(c.env.DB!, subject, current);
+    const user = await findOrLinkLilycoAccount(c.env.DB!, links, subject, current);
     if (!user) {
       c.header("Set-Cookie", pendingHeader("", 0));
       return c.redirect("/?account_error=linked#/account", 303);
