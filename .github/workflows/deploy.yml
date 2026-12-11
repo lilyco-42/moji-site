@@ -40,6 +40,8 @@ jobs:
           node scripts/test-social-moderation.mjs
           node scripts/test-comment-replies.mjs
           node scripts/test-registration-guard.mjs
+          node scripts/test-lilyco-account.mjs
+          node scripts/test-lilyco-issuer.mjs
           node scripts/test-recommend-rank.mjs
           node scripts/test-recommend-site-rank.mjs
           node scripts/build-recommend-tag-index.mjs

@@ -1,3 +1,4 @@
+import { createLilycoIssuer } from "./_lib/lilyco-issuer";
 import sourceTitles from "../../shared/search-source-titles.json" with { type: "json" };
 import {normalizeSearchText,searchWords,respectsMixedSearch} from "../../shared/search-text.ts";
 import {readableAliasRows} from "../../shared/readable-search.ts";
@@ -2521,6 +2522,7 @@ app.get("/social/health", async c => {
     return c.json({ok:true,backend:(c.env.MOJI_SOCIAL_HYPERDRIVE || c.env.MOJI_SOCIAL_DATABASE_URL)?"postgres":"d1"});
   } catch { return c.json({ok:false,error:"社区数据库暂不可用"},503); }
 });
+app.route("/lilyco", createLilycoIssuer());
 app.route("/account", createAuthRoutes());
 app.get("/social/rank", getSocialRank);
 app.route("/social", socialRoutes(async (id, req, env) => {

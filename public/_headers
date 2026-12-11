@@ -37,3 +37,13 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+/lilyco-account.html
+  Cache-Control: no-store
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  X-Robots-Tag: noindex
+/lilyco-account.js
+  Cache-Control: no-cache
+/lilyco-account.css
+  Cache-Control: no-cache

@@ -49,7 +49,7 @@ const legacyCookie = "__Host-moji_session=" + legacyToken;
 assert.equal((await call("/lilyco/start", "", "0")).status, 404);
 const start = await call("/lilyco/start", legacyCookie);
 const auth = new URL(start.headers.get("Location"));
-assert.equal(auth.origin, "https://lilyco42.top");
+assert.equal(auth.origin, "https://moji.lilyco42.top");
 assert.equal(auth.searchParams.get("client_id"), "moji");
 const challenge = auth.searchParams.get("code_challenge");
 const state = auth.searchParams.get("state");
@@ -61,7 +61,7 @@ const realFetch = globalThis.fetch;
 let exchanges = 0;
 globalThis.fetch = async (url, request) => {
   exchanges++;
-  assert.equal(url, "https://lilyco42.top/api/v1/account/token");
+  assert.equal(url, "https://moji.lilyco42.top/api/lilyco/token");
   const payload = JSON.parse(request.body);
   assert.equal(payload.code, code);
   assert.equal(payload.client_id, "moji");
