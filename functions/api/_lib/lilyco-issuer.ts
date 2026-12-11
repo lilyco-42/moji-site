@@ -211,16 +211,21 @@ app.post("/token", async c => {
       || typeof body.code_verifier !== "string" || !verifierPattern.test(body.code_verifier)) {
     return c.json({error:"无效的应用授权请求"},400);
   }
-  const db = c.env.DB!, now = second(), code = await sha256(body.code), proof = await sha256(body.code_verifier);
+  const identity = await exchangeLilycoGrant(c.env.DB!, body.client_id, body.code, body.code_verifier);
+  return identity ? c.json(identity) : c.json({error:"授权码已失效"},401);
+});
+
+export async function exchangeLilycoGrant(db: D1Database, client: string, rawCode: string, verifier: string) {
+  await prepareLilycoIssuer(db);
+  const now = second(), code = await sha256(rawCode), proof = await sha256(verifier);
   const [identity, deleted] = await db.batch<{ id:string }>([
     db.prepare("SELECT s.subject AS id FROM lilyco_resource_codes c JOIN lilyco_resource_sessions s " +
       "ON s.digest=c.session_digest WHERE c.digest=? AND c.client=? AND c.challenge=? AND c.expires_at>? AND s.expires_at>?")
-      .bind(code,body.client_id,proof,now,now),
+      .bind(code,client,proof,now,now),
     db.prepare("DELETE FROM lilyco_resource_codes WHERE digest=? AND client=? AND challenge=? AND expires_at>?")
-      .bind(code,body.client_id,proof,now),
+      .bind(code,client,proof,now),
   ]);
-  return identity.results[0] && deleted.meta.changes === 1
-    ? c.json(identity.results[0]) : c.json({error:"授权码已失效"},401);
-});
+  return deleted.meta.changes === 1 ? identity.results[0] ?? null : null;
+}
 
 export const createLilycoIssuer = () => app;

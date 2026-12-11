@@ -15,3 +15,6 @@ bucket_name = "moji-wishes"
 [[hyperdrive]]
 binding = "MOJI_SOCIAL_HYPERDRIVE"
 id = "fc8bd3c8e5094108942363e896ba25ae"
+
+[vars]
+LILYCO_ACCOUNT_ENABLED = "1"
