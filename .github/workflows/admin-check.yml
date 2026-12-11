@@ -26,5 +26,7 @@ jobs:
       - run: node scripts/test-admin-access.mjs
       - run: node scripts/test-social-moderation.mjs
       - run: node scripts/test-comment-replies.mjs
+      - run: node scripts/test-lilyco-account.mjs
+      - run: node scripts/test-lilyco-issuer.mjs
       - run: npm run typecheck
       - run: npx --no-install tsc -p tsconfig.functions.json --noEmit
