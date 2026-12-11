@@ -53,6 +53,7 @@ type Bindings = {
   MOJI_SOCIAL_DATABASE_URL?: string;
   MOJI_SOCIAL_HYPERDRIVE?: Hyperdrive;
   MOJI_SOCIAL_DB_LOCAL_DEV?: string;
+  LILYCO_ACCOUNT_ENABLED?: string;
   MOJI_CATALOG_DB?: D1Database;
   MOJI_MODERATION_ENABLED?: string;
   MOJI_ADMIN_USER_ID?: string;

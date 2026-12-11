@@ -42,9 +42,9 @@ async function api<T>(url:string,method="GET",body?:unknown):Promise<T>{
 export function useSocialAccount(){
   const [user,setUser]=useState<User|null>(null);
   const [loading,setLoading]=useState(true);
-  const [mail,setMail]=useState({emailEnabled:false,email:null as string|null,pendingEmail:null as string|null});
+  const [mail,setMail]=useState({emailEnabled:false,lilycoEnabled:false,email:null as string|null,pendingEmail:null as string|null});
   const refresh=useCallback(async()=>{
-    try { const data=await api<{user:User|null;emailEnabled?:boolean;email?:string|null;pendingEmail?:string|null}>("/api/account/session");setUser(data.user);setMail({emailEnabled:!!data.emailEnabled,email:data.email??null,pendingEmail:data.pendingEmail??null}); }
+    try { const data=await api<{user:User|null;emailEnabled?:boolean;lilycoEnabled?:boolean;email?:string|null;pendingEmail?:string|null}>("/api/account/session");setUser(data.user);setMail({emailEnabled:!!data.emailEnabled,lilycoEnabled:!!data.lilycoEnabled,email:data.email??null,pendingEmail:data.pendingEmail??null}); }
     catch { setUser(null); }
     finally { setLoading(false); }
   },[]);
@@ -139,6 +139,18 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
       <p className="mt-1 text-sm text-ink-400">
         {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后收藏作品、点赞，也可以和其他读者聊漫画。"}
       </p>
+      {account.lilycoEnabled && location.hostname === "moji.lilyco42.top" && (
+        <div className="mt-5 space-y-2">
+          <a href="/api/account/lilyco/start" className={primary + " min-h-11"}>
+            {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录"}
+          </a>
+          {new URLSearchParams(location.search).has("account_error") && (
+            <p role="status" className={muted}>
+              Lilyco 账号未能登录或关联。请确认正在使用的账号后重试。
+            </p>
+          )}
+        </div>
+      )}
       {account.loading ? (
         <div className="mt-8"><Loading>正在检查登录…</Loading></div>
       ) : (

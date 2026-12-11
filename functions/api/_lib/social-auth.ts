@@ -1,3 +1,7 @@
+import {
+  acceptLilycoLogin, beginLilycoLogin, findOrLinkLilycoAccount, lilycoAccountEnabled, pendingHeader,
+  type LilycoAccountBindings,
+} from "./lilyco-account";
 import { coarseLoginDevice, readLoginDevice } from "./login-device";
 import { sameMojiOrigin } from "./same-origin";
 import { reserveSignup } from "./registration-guard";
@@ -8,7 +12,7 @@ import { consumePasswordResetCode, emailAddress, emailEnabled, emailState, sendE
 
 import { moderationEnabled, type ModerationBindings } from "./social-admin-moderation";
 
-type AuthEnv = { Bindings: EmailBindings & ModerationBindings };
+type AuthEnv = { Bindings: EmailBindings & ModerationBindings & LilycoAccountBindings };
 type SessionContext = {
   env: { DB?: D1Database } & ModerationBindings;
   req: { header(name: string): string | undefined };
@@ -18,6 +22,7 @@ type UserRow = PublicUser & { password_hash: string; salt: string };
 
 const COOKIE = "__Host-moji_session";
 const SSO_COOKIE = "lilyco_session";
+const LILYCO_SITE_COOKIE = "__Host-moji_lilyco";
 const SESSION_AGE = 7 * 24 * 60 * 60;
 const BODY_LIMIT = 2048;
 const HASH_ITERATIONS = 100_000;
@@ -57,7 +62,15 @@ function equalDigest(given: string, stored: string) {
   return different === 0;
 }
 
+function lilycoSiteToken(c: SessionContext) {
+  const fields = (c.req.header("Cookie") ?? "").split(";").map(field => field.trim());
+  const token = fields.find(field => field.startsWith(LILYCO_SITE_COOKIE + "="))?.split("=")[1];
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
+}
+
 function sessionTokens(c: SessionContext): string[] {
+  const token = lilycoSiteToken(c);
+  if (token) return [token];
   const raw = c.req.header("Cookie") ?? "";
   const out: string[] = [];
   for (const field of raw.split(";")) {
@@ -92,8 +105,8 @@ export async function getSocialUser(c: SessionContext): Promise<PublicUser | nul
   return (guarding ? statement.bind(...hashes, now, now) : statement.bind(...hashes, now)).first<PublicUser>();
 }
 
-function cookie(token: string, maxAge: number) {
-  return COOKIE + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
+function cookie(token: string, maxAge: number, name = COOKIE) {
+  return name + "=" + token + "; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Strict";
 }
 
 function ssoCookie(c: Context<AuthEnv>, token: string, maxAge: number) {
@@ -120,13 +133,14 @@ function ssoCookie(c: Context<AuthEnv>, token: string, maxAge: number) {
   return SSO_COOKIE + "=" + token + "; Domain=.lilyco42.top; Path=/; Max-Age=" + maxAge + "; HttpOnly; Secure; SameSite=Lax";
 }
 
-function setSessionCookies(c: Context<AuthEnv>, token: string, maxAge: number) {
-  c.header("Set-Cookie", cookie(token, maxAge));
-  const shared = ssoCookie(c, token, maxAge);
+function setSessionCookies(c: Context<AuthEnv>, token: string, maxAge: number, siteOnly = false) {
+  c.header("Set-Cookie", cookie(token, maxAge, siteOnly ? LILYCO_SITE_COOKIE : COOKIE));
+  c.header("Set-Cookie", cookie("", 0, siteOnly ? COOKIE : LILYCO_SITE_COOKIE), { append: true });
+  const shared = ssoCookie(c, siteOnly ? "" : token, siteOnly ? 0 : maxAge);
   if (shared) c.header("Set-Cookie", shared, { append: true });
 }
 
-async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}, recordDevice=false) {
+async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUser, extra:Record<string,unknown>={}, recordDevice=false, siteOnly=false) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const oldToken = sessionToken(c);
   const tokenHash = await sha256(token);
@@ -143,7 +157,7 @@ async function issueSession(c: Context<AuthEnv>, db: D1Database, user: PublicUse
     await db.prepare("UPDATE social_sessions SET device_summary=CASE WHEN token_hash=? THEN ? ELSE NULL END WHERE user_id=? AND (token_hash=? OR device_summary IS NOT NULL)")
       .bind(tokenHash,JSON.stringify(coarseLoginDevice(c.req.header("user-agent"))),user.id,tokenHash).run().catch(()=>{});
   }
-  setSessionCookies(c, token, SESSION_AGE);
+  setSessionCookies(c, token, SESSION_AGE, siteOnly);
   return c.json({ ok: true, user, ...extra });
 }
 
@@ -237,7 +251,7 @@ export function createAuthRoutes() {
 
   auth.get("/session", async c => {
     const user=await getSocialUser(c);
-    if (user) {
+    if (user && !lilycoSiteToken(c)) {
       const rawCookie = c.req.header("Cookie") ?? "";
       const hasSso = rawCookie.split(";").some((p) => p.trim().startsWith(SSO_COOKIE + "="));
       const tok = sessionToken(c);
@@ -247,8 +261,39 @@ export function createAuthRoutes() {
       }
     }
     const state=user ? await emailState(c.env,user.id) : {email:null,pendingEmail:null};
-    return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),...state});
+    return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),lilycoEnabled:lilycoAccountEnabled(c.env),...state});
   });
+  auth.get("/lilyco/start", async c => {
+    if (!lilycoAccountEnabled(c.env)) return c.notFound();
+    c.header("Referrer-Policy", "no-referrer");
+    const result = await beginLilycoLogin(await getSocialUser(c));
+    c.header("Set-Cookie", result.cookie);
+    return c.redirect(result.redirect, 303);
+  });
+
+  auth.get("/lilyco/callback", async c => {
+    if (!lilycoAccountEnabled(c.env)) return c.notFound();
+    c.header("Referrer-Policy", "no-referrer");
+    const current = await getSocialUser(c);
+    const subject = await acceptLilycoLogin(c.req.url, c.req.header("Cookie"), current).catch(() => null);
+    if (!subject) {
+      c.header("Set-Cookie", pendingHeader("", 0));
+      return c.redirect("/?account_error=lilyco#/account", 303);
+    }
+    const user = await findOrLinkLilycoAccount(c.env.DB!, subject, current);
+    if (!user) {
+      c.header("Set-Cookie", pendingHeader("", 0));
+      return c.redirect("/?account_error=linked#/account", 303);
+    }
+    const session = await issueSession(c, c.env.DB!, user, {}, false, true);
+    session.headers.append("Set-Cookie", pendingHeader("", 0));
+    if (!session.ok) return session;
+    const headers = new Headers(session.headers);
+    headers.set("Location", "/#/account");
+    headers.delete("Content-Type");
+    return new Response(null, { status: 303, headers });
+  });
+
   auth.use("/email/*", bodyLimit({maxSize:1024,onError:c=>c.json({error:"请求过长"},413)}));
   auth.post("/email/request",async c=>{
     const user=await getSocialUser(c);
