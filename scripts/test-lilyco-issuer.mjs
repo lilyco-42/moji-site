@@ -78,7 +78,7 @@ try {
   const state = random();
   const unsigned = await authorize("moji", state, verifier);
   assert.equal(unsigned.status, 303);
-  assert.equal(new URL(unsigned.headers.get("Location")).pathname, "/lilyco-account.html");
+  assert.equal(new URL(unsigned.headers.get("Location")).pathname, "/lilyco-account");
   assert.equal((await authorize("https://example.com", state, verifier, session)).status, 400);
 
   const callbacks = {

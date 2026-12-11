@@ -1,6 +1,6 @@
 # Lilyco resource sign-in
 
-The public account page is [Lilyco Account](https://moji.lilyco42.top/lilyco-account.html).
+The public account page is [Lilyco Account](https://moji.lilyco42.top/lilyco-account).
 Cloudflare Pages runs the authorization endpoints. The existing Lilyco service
 verifies passwords and delivers email codes through Resend. The authorization
 service resolves a successful proof to the existing account ID and assigns it a

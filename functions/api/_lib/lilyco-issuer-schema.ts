@@ -31,11 +31,22 @@ const initialized = new WeakSet<D1Database>();
 export async function prepareLilycoIssuer(db: D1Database) {
   if (initialized.has(db)) return;
 
-  // Pages can provision its bound database without sharing a D1 management token.
-  const existing = await db.prepare(`
-    SELECT count(*) AS tables FROM sqlite_master WHERE type='table' AND name IN
-      ('lilyco_resource_accounts','lilyco_resource_sessions','lilyco_resource_codes','lilyco_resource_limits')
-  `).first<{ tables: number }>();
-  if (existing?.tables !== 4) await db.batch(schema.map(query => db.prepare(query)));
+  // This index is created last, after all issuer tables and other indexes exist.
+  try {
+    await db.prepare(
+      "SELECT 1 FROM lilyco_resource_limits INDEXED BY lilyco_resource_limits_expiry WHERE expires_at>0 LIMIT 1",
+    ).first();
+  } catch (error) {
+    if (!(error instanceof Error) || !/no such (table|index)/i.test(error.message)) {
+      console.error("Lilyco issuer schema check failed", String(error).slice(0, 220));
+      throw error;
+    }
+    try {
+      for (const query of schema) await db.prepare(query).run();
+    } catch (failure) {
+      console.error("Lilyco issuer schema initialization failed", String(failure).slice(0, 220));
+      throw failure;
+    }
+  }
   initialized.add(db);
 }
