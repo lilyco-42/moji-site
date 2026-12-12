@@ -1,0 +1,18 @@
+downloads = ["pepper-carrot"]
+free = 10
+member = 30
+reward = 1
+minimum = 12
+membershipDays = 30
+grantMinutes = 60
+[labels]
+checkin = "签到"
+recommend = "推荐"
+review = "读后感"
+rating = "评分"
+[ui]
+signin = "登录后才能搜索、阅读和参与社区。"
+title = "今日阅读"
+reset = "北京时间零点重置。同一部漫画当天重复阅读只计一次。"
+limit = "今天的阅读额度已用完。已读作品仍可继续阅读，也可签到或发布作品帖增加额度。"
+retry = "暂时无法读取，请稍后重试。"

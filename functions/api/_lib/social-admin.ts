@@ -1,3 +1,4 @@
+import {ledger} from "./reading";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { readLoginDevice } from "./login-device";
@@ -5,7 +6,7 @@ import { getSocialUser } from "./social-auth";
 import { moderateUser, moderationEnabled, validSocialUserId, type ModerationBindings } from "./social-admin-moderation";
 import { sameMojiOrigin } from "./same-origin";
 
-type B = ModerationBindings & {DB: D1Database; MOJI_ADMIN_USER_ID?: string};
+type B = ModerationBindings & {DB: D1Database; WISHES?:R2Bucket; MOJI_ADMIN_USER_ID?: string};
 type Admin = {id:string};
 const pageSize = 25;
 const now=()=>Math.floor(Date.now()/1000);
@@ -29,6 +30,22 @@ export function createAdminRoutes() {
     await next();
   });
 
+  router.get("/users/:id/membership",async c=>{
+    const id=c.req.param("id");
+    if(!validSocialUserId(id)||!c.env.WISHES)return c.json({error:"无法查询会员"},400);
+    return c.json(await ledger(c.env.WISHES,id,{kind:"status"}));
+  });
+  router.post("/users/:id/membership",async c=>{
+    const id=c.req.param("id");
+    if(!validSocialUserId(id)||!c.env.WISHES||!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(id).first())
+      return c.json({error:"账号不存在"},404);
+    const body:unknown=await c.req.json().catch(()=>null);
+    if(!body||typeof body!=="object"||!("active" in body)||typeof body.active!=="boolean"||Object.keys(body).length!==1)
+      return c.json({error:"会员状态无效"},400);
+    const audit={actor:c.get("admin").id,subject:id,active:body.active,at:Date.now()};
+    await c.env.WISHES.put("reader-admin/v1/"+crypto.randomUUID(),JSON.stringify(audit));
+    return c.json(await ledger(c.env.WISHES,id,{kind:"membership",active:body.active}));
+  });
   router.get("/users",async c=>{
     const page=readPage(c.req.query("page")), q=(c.req.query("q")??"").trim();
     if (!page || q.length>24) return c.json({error:"搜索参数无效"},400);

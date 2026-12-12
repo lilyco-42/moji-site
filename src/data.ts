@@ -15,6 +15,7 @@ export type Catalog = {
 export type ReadableChapter = {
   id: string;
   title: string;
+  pageCount:number;
   pages: string[];
   source_url: string | null;
   translation: string | null;
@@ -43,10 +44,12 @@ let fallbackPromise: Promise<Catalog> | null = null;
 
 export function loadReadable(): Promise<Readable> {
   if (!readablePromise) {
-    readablePromise = fetch("/readable.json")
-      .then((response) => {
+    readablePromise = fetch("/search/reader-index.json")
+      .then(async (response) => {
         if (!response.ok) throw new Error(`readable ${response.status}`);
-        return response.json() as Promise<Readable>;
+        const data = await response.json() as Readable;
+        for (const item of data.series) if (item.cover) item.cover=coverUrl(item.cover);
+        return data;
       })
       .catch((error) => {
         readablePromise = null;
@@ -298,7 +301,8 @@ export async function mdFind(id: string, title: string): Promise<MdSeries | null
 }
 
 export async function mdChapter(chapterId: string, signal = AbortSignal.timeout(20000)): Promise<MdChapterPages> {
-  const response = await fetch("/api/md/chapter/" + encodeURIComponent(chapterId), {signal});
+  const response = await fetch("/api/md/chapter/" + encodeURIComponent(chapterId), {signal,headers:{"X-Moji-Reader":"1"}});
+  if(response.status===429&&response.headers.get("x-moji-quota")==="exhausted")throw new Error("quota");
   if (!response.ok) throw new Error(String(response.status));
   const data: MdChapterPages = await response.json();
   if (!Array.isArray(data?.pages) || !data.pages.length || !data.pages.every(src => typeof src === "string" && src.trim()))
@@ -553,12 +557,13 @@ export async function localSearchWords(query: string, limit = 40): Promise<Entry
   }
   return result;
 }
-// 媒体资产全部托管在 R2（media.lilyco42.top），Pages 只发静态壳与 API。
+// 媒体走同源鉴权，旧域名仅用于解析目录里的路径。
 // 站内相对路径（/pages/**、/covers/**）统一补上媒体域，已经是绝对地址的原样返回；
 // 裸 stem（kitsu-123）按封面约定拼成 /covers/<stem>.avif。
-export const MEDIA_BASE = "https://media.lilyco42.top";
+export const MEDIA_BASE = "";
 
 export const coverUrl = (stem: string): string => {
+  if(stem.startsWith("https://media.lilyco42.top/covers/"))return new URL(stem).pathname;
   if (stem.startsWith("http://") || stem.startsWith("https://")) return stem;
   // /api/** 是本站函数（漫蛙封面与页图都走 /api/md/img 代理），不能拼媒体域。
   if (stem.startsWith("/api/")) return stem;

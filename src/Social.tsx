@@ -1,3 +1,5 @@
+import {Daily} from "./Reading";
+import rules from "../shared/reading.json";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, Reply, UserRound } from "lucide-react";
@@ -6,9 +8,9 @@ import { api, type User, type useSocialAccount } from "./social-session";
 type Comment = {id:string;body:string;username:string;createdAt:number;mine:boolean;replyTo?:{id:string|null;username:string|null}|null};
 type WorkState = {liked:boolean;favorited:boolean;likes:number;comments:Comment[]};
 type Saved = {id:string;title:string;href:string};
-const button = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-[13px] text-ink-300 transition hover:bg-ink-700 hover:text-ink-100 disabled:opacity-50";
-const primary = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white disabled:opacity-50";
-const field = "composer mt-1.5 block w-full rounded-xl px-3.5 py-2.5 text-[14px] text-ink-100 placeholder:text-ink-400 focus:outline-none";
+const button = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-white/10 px-3.5 py-1.5 text-[13px] text-ink-300 transition hover:bg-ink-700 hover:text-ink-100 disabled:opacity-50";
+const primary = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full bg-ink-100 px-4 py-1.5 text-[13px] font-medium text-ink-950 transition hover:bg-white disabled:opacity-50";
+const field = "composer mt-1.5 block w-full rounded-xl px-3.5 py-2.5 text-base text-ink-100 placeholder:text-ink-400 focus:outline-none";
 const muted = "px-1 text-[13px] text-ink-400";
 const activeButton = " border-ink-400 bg-ink-700 text-ink-100";
 const savedHref = (item: Saved) =>
@@ -119,8 +121,9 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
         {user ? "我的收藏" : resetMode ? "重置密码" : register ? "注册墨页账号" : "登录墨页"}
       </h1>
       <p className="mt-1 text-sm text-ink-400">
-        {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后收藏作品、点赞，也可以和其他读者聊漫画。"}
+        {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后才能搜索、阅读和参与社区。"}
       </p>
+      {user&&<Daily/>}
       {account.lilycoEnabled && location.hostname === "moji.lilyco42.top" && (
         <div className="mt-5 space-y-2">
           <a href="/api/account/lilyco/start" className={primary + " min-h-11"}>
@@ -250,6 +253,9 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
 export function WorkSocial({id,user}:{id:string;user:User|null}){
   const [state,setState]=useState<WorkState|null>(null);
   const [comment,setComment]=useState("");
+  const [kind,setKind]=useState("");
+  const [score,setScore]=useState(5);
+  const [notice,setNotice]=useState("");
   const [replyTarget,setReplyTarget]=useState<{id:string;username:string}|null>(null);
   const editor=useRef<HTMLTextAreaElement>(null);
   useEffect(() => { setReplyTarget(null); setComment(""); }, [id,user?.id]);
@@ -264,7 +270,12 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
   async function write(path:string,method:string,body?:unknown):Promise<boolean>{
     if(!user){window.location.hash="/account";return false;}
     setBusy(true);setError("");
-    try {await api(url+path,method,body);}
+    try {
+      setNotice("");
+      const result=await api<{quota?:{remaining:number};rewardPending?:boolean}>(url+path,method,body);
+      if(result.quota)setNotice("发布成功。今天还可以阅读 "+result.quota.remaining+" 部新作品。");
+      if(result.rewardPending)setNotice("帖子已发布，但额度暂未到账，请稍后联系管理员。");
+    }
     catch(e){setError((e as Error).message);setBusy(false);return false;}
     try {await refresh();}catch{setError("操作已保存，暂未刷新，请重新打开作品页。");}
     finally{setBusy(false);}
@@ -273,7 +284,7 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
   return (
     <CommunitySection
       title="作品互动"
-      aside={!user ? <a href="#/account" className="row inline-flex min-h-9 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">游客仅可浏览 · 去登录<ChevronRight size={14} aria-hidden="true" /></a> : undefined}
+      aside={!user ? <a href="#/account" className="row inline-flex min-h-11 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">去登录<ChevronRight size={14} aria-hidden="true" /></a> : undefined}
     >
       <div className="flex flex-wrap items-center gap-2 px-1">
         <button type="button" aria-pressed={state?.liked ?? false} className={button + (state?.liked ? activeButton : "") + (!user ? " opacity-60" : "")}
@@ -289,11 +300,11 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
       </div>
 
       <CommunitySection className="!mt-6" title="读者评论"
-        aside={!user ? <a href="#/account" className="row inline-flex min-h-9 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">登录后互动<ChevronRight size={14} aria-hidden="true" /></a> : undefined}>
+        aside={!user ? <a href="#/account" className="row inline-flex min-h-11 items-center rounded-lg px-2 text-[12px] text-ink-300 hover:text-ink-100">登录后互动<ChevronRight size={14} aria-hidden="true" /></a> : undefined}>
         {user && (
           <form className="mb-4 space-y-2.5 px-1" onSubmit={async e => {
             e.preventDefault();
-            if (await write("/comments", "POST", { body: comment, replyTo: replyTarget?.id })) {
+            if (await write("/comments", "POST", { body: comment, replyTo: replyTarget?.id, ...(!replyTarget&&kind?{kind,score}:{}) })) {
               setComment("");
               setReplyTarget(null);
             }
@@ -301,11 +312,22 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
             {replyTarget && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 px-3 text-[13px] text-ink-300">
                 <span className="max-w-full break-words">回复 @{replyTarget.username}</span>
-                <button type="button" className="row min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" onClick={() => { setReplyTarget(null); editor.current?.focus(); }}>取消回复</button>
+                <button type="button" className="row min-h-11 rounded-md px-2 text-ink-400 hover:text-ink-100" onClick={() => { setReplyTarget(null); editor.current?.focus(); }}>取消回复</button>
               </div>
             )}
+            {notice&&<p role="status" className="text-sm text-ink-100">{notice}</p>}
+            {!replyTarget&&<div className="flex flex-wrap items-center gap-2">
+              <select aria-label="发帖类型" className="min-h-11 rounded-xl bg-ink-700 px-3 text-base" value={kind} onChange={e=>setKind(e.target.value)}>
+                <option value="">普通评论</option>
+                {(["recommend","review","rating"] as const).map(k=><option key={k} value={k}>{rules.labels[k]}</option>)}
+              </select>
+              {kind==="rating"&&<select className="min-h-11 rounded-xl bg-ink-700 px-3 text-base" aria-label="评分" value={score} onChange={e=>setScore(Number(e.target.value))}>
+                {[5,4,3,2,1].map(n=><option key={n} value={n}>{n} 星</option>)}
+              </select>}
+              {kind&&<p className="text-sm text-ink-300">至少 {rules.minimum} 字，每类每天首次发布 +{rules.reward} 部。</p>}
+            </div>}
             <label className="sr-only" htmlFor="moji-comment">{replyTarget ? "输入回复" : "发表评论"}</label>
-            <textarea ref={editor} id="moji-comment" className={field + " resize-y"} rows={3} maxLength={500}
+            <textarea ref={editor} id="moji-comment" className={field + " resize-y"} rows={3} maxLength={kind&&!replyTarget?480:500}
               placeholder={replyTarget ? "写下你的回复…" : "聊聊这部作品…"} value={comment} onChange={e => setComment(e.target.value)} />
             <button className={primary} disabled={busy || !comment.trim()}>
               <MessageCircle size={15} aria-hidden="true" />{replyTarget ? "发送回复" : "发表评论"}
@@ -329,9 +351,9 @@ export function WorkSocial({id,user}:{id:string;user:User|null}){
                     <strong className="max-w-full break-words font-medium text-ink-100">{item.username}</strong>
                     <time dateTime={date.toISOString()}>{date.toLocaleDateString("zh-CN")}</time>
                     {user && <span className="ml-auto flex shrink-0 items-center gap-0.5">
-                      <button type="button" className="min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100" aria-label={`回复 @${item.username}`}
+                      <button type="button" className="min-h-11 rounded-md px-2 text-ink-400 hover:text-ink-100" aria-label={`回复 @${item.username}`}
                         disabled={busy} onClick={() => { setReplyTarget({ id: item.id, username: item.username }); editor.current?.focus(); }}>回复</button>
-                      {item.mine && <button type="button" className="min-h-9 rounded-md px-2 text-ink-400 hover:text-ink-100"
+                      {item.mine && <button type="button" className="min-h-11 rounded-md px-2 text-ink-400 hover:text-ink-100"
                         disabled={busy} onClick={() => { if (confirm("删除这条评论？")) void write("/comments/" + encodeURIComponent(item.id), "DELETE"); }}>删除</button>}
                     </span>}
                   </div>

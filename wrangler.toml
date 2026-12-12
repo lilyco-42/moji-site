@@ -1,5 +1,6 @@
 name = "moji"
 compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
 
 [[d1_databases]]
@@ -10,6 +11,10 @@ database_id = "cd0683a2-7168-459f-ae99-6adf1588c83b"
 [[r2_buckets]]
 binding = "WISHES"
 bucket_name = "moji-wishes"
+
+[[r2_buckets]]
+binding = "BOOKS"
+bucket_name = "moji-pages"
 
 # Cloudflare verifies the Supabase upstream certificate; SQL response caching is disabled.
 [[hyperdrive]]

@@ -22,7 +22,7 @@ function coverSrc(raw?: string) {
     const url = new URL(raw, window.location.origin);
     if (url.username || url.password || url.port && url.origin !== window.location.origin) return undefined;
     return (url.origin === window.location.origin || url.origin === "https://media.lilyco42.top") && url.pathname.startsWith("/covers/")
-      ? url.href : undefined;
+      ? url.pathname : undefined;
   } catch { return undefined; }
 }
 

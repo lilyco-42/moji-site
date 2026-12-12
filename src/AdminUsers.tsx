@@ -1,3 +1,4 @@
+import { Membership } from "./Reading";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Heart, Shield, UserRound } from "lucide-react";
 import { CommunitySection } from "./Social";
@@ -210,6 +211,7 @@ export function AdminUsers() {
     </CommunitySection>}
     {selected && <>
       <CommunitySection title={"@" + selected.username + " 的站内活动"}>
+        <Membership key={selected.id} id={selected.id}/>
         {detail.error ? <p role="alert" className={subdued}>{detail.error}</p> : !detail.data ? <p role="status" className={subdued}>正在加载详情…</p> : <>
           <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
             {[

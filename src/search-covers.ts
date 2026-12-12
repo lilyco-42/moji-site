@@ -11,7 +11,7 @@ export function knownMirroredKitsuCover(workId:string,proposed:string|null):stri
   const id=kitsuCoverIdentifier.exec(workId)?.[1];
   const confirmed=verifiedKitsuCover(workId);
   if(confirmed)return confirmed;
-  if(id&&proposed&&proposed==="https://media.lilyco42.top/covers/kitsu-"+id+".avif"&&!mirror.has(Number(id)))return null;
+  if(id&&proposed&&proposed==="/covers/kitsu-"+id+".avif"&&!mirror.has(Number(id)))return null;
   return proposed;
 }
 async function officialKitsu(id:string):Promise<string|null>{
