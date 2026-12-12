@@ -39,3 +39,16 @@ console.log((await me()).nickname)
 - 用户首次授权才生成 profiles 行。运营侧从可信记录导出 JSON 数组，例如 `[{"site":"books","legacy":"42","subject":"11111111-1111-4111-8111-111111111111"}]`。确认站点已登记。文件放在仓库外。运行 `node links.mjs /private/verified.json` 只检查文件内冲突和格式，追加 `--write /private/links.sql` 仅创建 SQL。工具不验证身份、不连接生产库。
 - 先对预发布副本导入，数据库外键拒绝未知用户，双唯一约束拒绝错误覆盖，完全重复的绑定可重复执行。按小批次核对输入行数、已有映射、实际增量、各站歌单数量与会员到期日。中断可能留下部分成功行，以实际库为准。留存本批新增键，出现异常立即切回原读取逻辑，只撤销本批新增映射。
 - 每站仅能读取本人的本站 legacy。业务查询先解析该 ID，再读取原歌单、阅读记录或订单。共享昵称默认空，展示优先级建议为用户选择的共享昵称、原站昵称、本站默认名。复制业务数据和合并付费权益均不属于此模板。
+
+## Lilyco AI 原生 Web 接入
+
+与 [Lilyco GUI 的发现入口](https://github.com/Lyco-team/lilyco/blob/7a9043f/crates/lilyco-gui/src/ai_web.rs) 对齐。默认使用站点内独立路径。已有网站可以在自己的 llms.txt 加入下表的链接。独立账号站可以设置 `ROOT_DISCOVERY = true` 并将三个根路径单独路由到此 Worker。请保留 `/api/account/*` 路由，根路径返回的链接也使用此前缀。
+
+| 默认 GET 路径 | 独立站可选别名 | 用途 |
+|---|---|---|
+| /api/account/llms.txt | /llms.txt | 供 AI 阅读的操作范围和说明 |
+| /api/account/.well-known/agent.json | /.well-known/agent.json | Lilyco Agent Card，仅声明读取能力列表 |
+| /api/account/openapi.json | /openapi.json | 完整开发契约，含需要会话的端点 |
+| /api/account/capabilities | 无 | 从契约列出服务支持的操作，不代表当前用户的权限 |
+
+发现接口只读静态契约，无需查询用户库。Agent Card 只列出一个公开技能。完整 OpenAPI 供开发调试，切勿将整份契约自动授权给模型。代理工具仅允许 GET capabilities，禁止转发用户 Cookie 或让模型代用户提交登录、改名或注销请求。此模块不启动 MCP、模型推理或通用命令执行服务。
