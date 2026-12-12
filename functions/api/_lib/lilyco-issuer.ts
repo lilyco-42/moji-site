@@ -1,3 +1,4 @@
+import * as storage from "./resource-store";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { prepareLilycoIssuer } from "./lilyco-issuer-schema";
@@ -16,7 +17,7 @@ const callbacks: Readonly<Record<string, string>> = Object.freeze({
   cutout: "https://cutout.lilyco42.top/api/auth/lilyco/callback",
 });
 
-type Env = { Bindings: { DB?: D1Database } };
+type Env = { Bindings: storage.ResourceBindings };
 type JsonObject = Record<string, unknown>;
 const app = new Hono<Env>();
 
@@ -74,9 +75,10 @@ async function ownerId(subToken: string) {
     ? user.id : null;
 }
 
-async function rateAllowed(db: D1Database, value: string, cap: number) {
+async function rateAllowed(db: storage.ResourceStore, value: string, cap: number) {
   const now = second(), window = Math.floor(now / 900);
   const key = await sha256(value + ":" + window);
+  if (!("prepare" in db)) return storage.reserveAttempt(db, key, cap);
   const result = await db.prepare(
     "INSERT INTO lilyco_resource_limits(bucket,expires_at,attempts) VALUES(?,?,1) " +
     "ON CONFLICT(bucket) DO UPDATE SET attempts=lilyco_resource_limits.attempts+1 " +
@@ -94,8 +96,13 @@ function bounded(value: unknown, max: number) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
-async function grantSession(db: D1Database, upstreamId: number, previous: string) {
+async function grantSession(db: storage.ResourceStore, upstreamId: number, previous: string) {
   const now = second(), token = random();
+  if (!("prepare" in db)) {
+    if (previous) await storage.revokeSession(db, await sha256(previous));
+    await storage.createSession(db, await sha256("owner:" + upstreamId), await sha256(token), now + sessionAge);
+    return token;
+  }
   const statements = [
     db.prepare("INSERT INTO lilyco_resource_accounts (upstream_id,subject) VALUES (?,?) ON CONFLICT(upstream_id) DO NOTHING")
       .bind(upstreamId, crypto.randomUUID()),
@@ -113,7 +120,7 @@ app.use("*", bodyLimit({maxSize:4096,onError:c=>c.json({error:"请求过长"},41
 app.use("*", async (c, next) => {
   c.header("Cache-Control", "private, no-store");
   c.header("Referrer-Policy", "no-referrer");
-  if (!c.env.DB) return c.json({error:"账号服务暂不可用"}, 503);
+  const store = storage.resourceStore(c.env);
   const path = c.req.path;
   if (c.req.method === "POST" && path !== "/api/lilyco/token" && c.req.header("Origin") !== origin) {
     return c.json({error:"请在 Lilyco 账号页操作"}, 403);
@@ -121,7 +128,10 @@ app.use("*", async (c, next) => {
   if (c.req.method === "GET" && path === "/api/lilyco/session" && !sessionToken(c.req.header("Cookie"))) {
     return c.json({error:"请先登录"},401);
   }
-  await prepareLilycoIssuer(c.env.DB);
+  if ("prepare" in store) await prepareLilycoIssuer(store);
+  else if (c.req.method === "POST" && Math.random() < 0.05) {
+    c.executionCtx.waitUntil(storage.sweepExpired(store));
+  }
   await next();
 });
 app.onError((error, c) => {
@@ -135,7 +145,9 @@ app.onError((error, c) => {
 });
 
 app.get("/health", async c => {
-  await c.env.DB!.prepare("SELECT subject FROM lilyco_resource_accounts LIMIT 1").first();
+  const store = storage.resourceStore(c.env);
+  if (!("prepare" in store)) await storage.checkBucket(store);
+  else await store.prepare("SELECT subject FROM lilyco_resource_accounts LIMIT 1").first();
   return c.json({ok:true});
 });
 
@@ -143,7 +155,7 @@ app.post("/email", async c => {
   const body = object(await c.req.json().catch(() => null));
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   if (!bounded(email, 254) || !email.includes("@")) return c.json({error:"请输入有效邮箱"},400);
-  if (!await rateAllowed(c.env.DB!, "mail:" + email, 4)) return c.json({error:"请求过于频繁，请稍后再试"},429);
+  if (!await rateAllowed(storage.resourceStore(c.env), "mail:" + email, 4)) return c.json({error:"请求过于频繁，请稍后再试"},429);
   const result = await upstream("/api/v1/auth/email/code", {email});
   const challenge = object(result.payload.data);
   if (result.status !== 200 || result.payload.ok !== true || typeof challenge.challenge_id !== "string" || !/^[a-f0-9]{32}$/i.test(challenge.challenge_id)) {
@@ -161,7 +173,7 @@ app.post("/login", async c => {
     return c.json({error:"请输入账号和密码，或有效的邮箱验证码"},400);
   }
   const key = password ? String(body.account).trim().toLowerCase() : String(body.challenge_id);
-  if (!await rateAllowed(c.env.DB!, "login:" + key, 8)) return c.json({error:"请求过于频繁，请稍后再试"},429);
+  if (!await rateAllowed(storage.resourceStore(c.env), "login:" + key, 8)) return c.json({error:"请求过于频繁，请稍后再试"},429);
   const result = password
     ? await upstream("/api/v1/auth/password/login", {account:String(body.account).trim(),password:body.password})
     : await upstream("/api/v1/auth/email/verify", {challenge_id:body.challenge_id,code:body.code});
@@ -171,7 +183,7 @@ app.post("/login", async c => {
   }
   const id = await ownerId(credential);
   if (!id) return c.json({error:"暂时无法加载 Lilyco 账号"},503);
-  const token = await grantSession(c.env.DB!,id,sessionToken(c.req.header("Cookie")));
+  const token = await grantSession(storage.resourceStore(c.env),id,sessionToken(c.req.header("Cookie")));
   c.header("Set-Cookie",cookie(token,sessionAge));
   return c.json({ok:true});
 });
@@ -179,14 +191,17 @@ app.post("/login", async c => {
 app.get("/session", async c => {
   const raw = sessionToken(c.req.header("Cookie"));
   if (!raw) return c.json({error:"请先登录"},401);
-  const identity = await c.env.DB!.prepare("SELECT subject AS id FROM lilyco_resource_sessions WHERE digest=? AND expires_at>?")
+  const store = storage.resourceStore(c.env);
+  const identity = !("prepare" in store) ? await storage.readSession(store, await sha256(raw), second()) : await store.prepare("SELECT subject AS id FROM lilyco_resource_sessions WHERE digest=? AND expires_at>?")
     .bind(await sha256(raw),second()).first();
   return identity ? c.json(identity) : c.json({error:"请先登录"},401);
 });
 
 app.post("/logout", async c => {
   const token = sessionToken(c.req.header("Cookie"));
-  if (token) await c.env.DB!.prepare("DELETE FROM lilyco_resource_sessions WHERE digest=?").bind(await sha256(token)).run();
+  const store = storage.resourceStore(c.env);
+  if (token && !("prepare" in store)) await storage.revokeSession(store, await sha256(token));
+  else if (token && "prepare" in store) await store.prepare("DELETE FROM lilyco_resource_sessions WHERE digest=?").bind(await sha256(token)).run();
   c.header("Set-Cookie",cookie("",0));
   return c.body(null,204);
 });
@@ -201,14 +216,21 @@ app.get("/authorize", async c => {
   }
   const raw = sessionToken(c.req.header("Cookie"));
   if (raw) {
-    const now = second(), code = random(), db = c.env.DB!;
-    const result = await db.batch([
-      db.prepare("DELETE FROM lilyco_resource_codes WHERE digest IN (SELECT digest FROM lilyco_resource_codes WHERE expires_at<=? LIMIT 256)").bind(now),
-      db.prepare("INSERT INTO lilyco_resource_codes(digest,session_digest,client,challenge,expires_at) " +
-        "SELECT ?,digest,?,?,? FROM lilyco_resource_sessions WHERE digest=? AND expires_at>?")
-        .bind(await sha256(code),client,challenge,now+codeAge,await sha256(raw),now),
-    ]);
-    if (result[1].meta.changes === 1) return c.redirect(target + "?" + new URLSearchParams({code,state}),303);
+    const now = second(), code = random(), db = storage.resourceStore(c.env);
+    if (!("prepare" in db)) {
+      const issued = await storage.issueGrant(db, await sha256(code), {
+        session: await sha256(raw), client, proof: challenge, expires: now + codeAge,
+      }, now);
+      if (issued) return c.redirect(target + "?" + new URLSearchParams({code,state}),303);
+    } else {
+      const result = await db.batch([
+        db.prepare("DELETE FROM lilyco_resource_codes WHERE digest IN (SELECT digest FROM lilyco_resource_codes WHERE expires_at<=? LIMIT 256)").bind(now),
+        db.prepare("INSERT INTO lilyco_resource_codes(digest,session_digest,client,challenge,expires_at) " +
+          "SELECT ?,digest,?,?,? FROM lilyco_resource_sessions WHERE digest=? AND expires_at>?")
+          .bind(await sha256(code),client,challenge,now+codeAge,await sha256(raw),now),
+      ]);
+      if (result[1].meta.changes === 1) return c.redirect(target + "?" + new URLSearchParams({code,state}),303);
+    }
   }
   return c.redirect(origin + "/lilyco-account?" + new URLSearchParams({
     client_id:client,state,code_challenge:challenge,
@@ -222,11 +244,12 @@ app.post("/token", async c => {
       || typeof body.code_verifier !== "string" || !verifierPattern.test(body.code_verifier)) {
     return c.json({error:"无效的应用授权请求"},400);
   }
-  const identity = await exchangeLilycoGrant(c.env.DB!, body.client_id, body.code, body.code_verifier);
+  const identity = await exchangeLilycoGrant(storage.resourceStore(c.env), body.client_id, body.code, body.code_verifier);
   return identity ? c.json(identity) : c.json({error:"授权码已失效"},401);
 });
 
-export async function exchangeLilycoGrant(db: D1Database, client: string, rawCode: string, verifier: string) {
+export async function exchangeLilycoGrant(db: storage.ResourceStore, client: string, rawCode: string, verifier: string) {
+  if (!("prepare" in db)) return storage.redeemGrant(db, await sha256(rawCode), {client, proof: await sha256(verifier)}, second());
   await prepareLilycoIssuer(db);
   const now = second(), code = await sha256(rawCode), proof = await sha256(verifier);
   const [identity, deleted] = await db.batch<{ id:string }>([

@@ -1,9 +1,11 @@
+import {linkProfile, type ResourceStore} from "./resource-store";
 type Link = {user_id: string};
 
-export async function communityUserId(db: D1Database, subject: string, currentId?: string) {
+export async function communityUserId(db: ResourceStore, subject: string, currentId?: string) {
   const generatedId = "lilyco:" + subject;
   if (currentId?.startsWith("lilyco:") && currentId !== generatedId) return null;
 
+  if (!("prepare" in db)) return linkProfile(db, subject, currentId);
   const proposed = currentId ?? generatedId;
   const find = async () => db.prepare("SELECT user_id FROM lilyco_resource_community_links WHERE subject=?")
     .bind(subject).first<Link>();
