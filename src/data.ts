@@ -297,14 +297,13 @@ export async function mdFind(id: string, title: string): Promise<MdSeries | null
   }
 }
 
-export async function mdChapter(chapterId: string): Promise<MdChapterPages | null> {
-  try {
-    const response = await fetch("/api/md/chapter/" + encodeURIComponent(chapterId));
-    if (!response.ok) return null;
-    return (await response.json()) as MdChapterPages;
-  } catch {
-    return null;
-  }
+export async function mdChapter(chapterId: string, signal = AbortSignal.timeout(20000)): Promise<MdChapterPages> {
+  const response = await fetch("/api/md/chapter/" + encodeURIComponent(chapterId), {signal});
+  if (!response.ok) throw new Error(String(response.status));
+  const data: MdChapterPages = await response.json();
+  if (!Array.isArray(data?.pages) || !data.pages.length || !data.pages.every(src => typeof src === "string" && src.trim()))
+    throw new Error("no_pages");
+  return data;
 }
 
 export const mdLangLabel = (lang: string): string => {

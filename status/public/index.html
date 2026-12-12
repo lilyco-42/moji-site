@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>墨页服务状态 · Lilyco</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#1a302d;font:16px/1.7 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:clamp(22px,6vw,64px) 20px}
+nav,li,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav{font-weight:750;letter-spacing:.04em}a{color:#176452;text-underline-offset:4px}
+header{margin:46px 0 24px}small,time{color:#516963;font-size:14px}h1{font-size:clamp(26px,5vw,38px);line-height:1.35;margin:10px 0}
+ul{background:white;border:1px solid #dfe6de;padding:0 20px;border-radius:18px;margin-bottom:10px}
+li{padding:18px 0;border-bottom:1px solid #e8ece8}li:last-child{border:0}b{font-size:14px;font-weight:600;color:#596763}
+b:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:8px}
+.ok{color:#127258}.warn{color:#a04316}footer{margin:30px 0 12px}
+button{min-height:44px;padding:0 20px;border:none;border-radius:24px;font:inherit;background:#174a40;color:white;cursor:pointer}
+button:disabled{opacity:.6}p{color:#405850;margin:0}h2{margin:32px 0 8px;font-size:19px}
+</style><script src="/status.js" defer></script></head>
+<body><main><nav>◩　Lilyco <a href="https://moji.lilyco42.top/">返回墨页 ↗</a></nav>
+<header aria-live="polite"><small>墨页漫画　/　服务状态</small><h1>正在检查服务</h1><p id="note">暂未取得检测结果，请稍候。</p></header>
+<ul><li>网站首页<b id="home">待检测</b></li><li>热门目录<b id="catalog">待检测</b></li>
+<li>站内漫画图片<b id="media">待检测</b></li><li>统一账号服务<b id="auth">待检测</b></li></ul>
+<small>按访问触发检测，结果缓存 3 分钟。图片抽查一张站内样图，未覆盖外部图源和所有章节。账号检测不涉及个人登录。</small>
+<footer><time>尚无检测时间</time><button>重新检查</button></footer>
+<h2>某一话打不开？</h2><p>先试另一话。如果只有部分章节加载失败，请保留作品名、章节、出错时间和截图，反馈时遮住邮箱和账号信息。无需重复刷新或购买会员。</p>
+<noscript>请启用 JavaScript 查看实时结果。</noscript>
+</main></body></html>
