@@ -8,10 +8,12 @@ import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdF
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { Reader, loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
-import { AccountView, WorkSocial, useSocialAccount } from "./Social";
+import { useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
 
+const AccountView = lazy(() => import("./Social").then(module => ({default: module.AccountView})));
+const WorkSocial = lazy(() => import("./Social").then(module => ({default: module.WorkSocial})));
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
 const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
 const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
@@ -1149,7 +1151,7 @@ function SeriesView({
       )}
 
       <Suspense fallback={null}><RelatedWorks key={id} id={id}/></Suspense>
-      <WorkSocial id={id} user={user} />
+      <Suspense fallback={null}><WorkSocial id={id} user={user} /></Suspense>
 
       {series && (
         <Section title="目录">
