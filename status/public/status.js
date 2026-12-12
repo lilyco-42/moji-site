@@ -1,7 +1,7 @@
 const button=document.querySelector("button"), title=document.querySelector("h1");
 const note=document.querySelector("#note"), time=document.querySelector("time");
 const labels={ok:"正常",quota:"请求额度已用尽",limited:"请求受限",invalid:"响应异常",failed:"请求失败",unknown:"暂无法确认"};
-const ids=["home","catalog","media","auth"];
+const ids=["home","catalog","cover","media","auth"];
 async function refresh(){
   button.disabled=true;
   try {
@@ -17,8 +17,8 @@ async function refresh(){
       node.textContent=labels[state];
     }
     const good=services.filter(s=>s.state==="ok").length;
-    title.textContent=good===4?"已检测的服务正常":services.every(s=>s.state==="unknown")?"暂时无法确认服务状态":"部分服务未通过检测";
-    note.textContent=good===4?"如果仍然看不了，可能与具体章节、图源或网络有关。":"请稍后再试。检测失败不一定是你的网络问题。";
+    title.textContent=good===ids.length?"已检测的服务正常":services.every(s=>s.state==="unknown")?"暂时无法确认服务状态":"部分服务未通过检测";
+    note.textContent=good===ids.length?"如果仍然看不了，可能与具体章节、图源或网络有关。":"请稍后再试。检测失败不一定是你的网络问题。";
     time.textContent="检测于 "+date.toLocaleString("zh-CN",{hour12:false});
   } catch {
     for(const id of ids){const node=document.getElementById(id);node.className="";node.textContent=labels.unknown}

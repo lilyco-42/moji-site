@@ -2,6 +2,8 @@ const site="https://moji.lilyco42.top";
 const checks=[
   ["home",site+"/",async r=>(await r.text()).includes('id="root"')],
   ["catalog",site+"/api/trending?limit=1",async r=>Array.isArray((await r.json()).items?.[0])],
+  ["cover",site+"/api/catalog-cover-image/mangadex-c1c408f6-3dec-4d62-b6b3-b57e615d933c",
+    async r=>r.headers.get("Content-Type")?.startsWith("image/") && (await r.arrayBuffer()).byteLength>100],
   ["media","https://media.lilyco42.top/pages/pepper-carrot/ep01/01.avif",
     async r=>r.headers.get("Content-Type")?.startsWith("image/") && (await r.arrayBuffer()).byteLength>100],
   ["auth",site+"/api/lilyco/health",async r=>(await r.json()).ok===true],
