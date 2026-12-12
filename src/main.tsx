@@ -574,7 +574,7 @@ function Home({
       {!term ? (
         <div className="flex flex-col items-center pt-[12vh]">
           <h1 className="mb-1 text-center text-[28px] font-semibold tracking-tight text-ink-100">墨页</h1>
-          <p className="mb-7 text-center text-sm text-ink-400">十万册漫画目录，随手可查；{readable.series.length} 部开源作品可逐页翻阅。</p>
+          <p className="mb-7 text-center text-sm text-ink-400">十万册漫画目录，随手可查；{readable.series.length} 部开源作品可逐页翻阅。 <a href="https://status.lilyco42.top/" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">服务状态</a></p>
           <div className="w-full">
             <Composer value={query} onChange={onQuery} onSubmit={onSubmit} placeholder="搜索作品标题，例如 one piece" />
           </div>

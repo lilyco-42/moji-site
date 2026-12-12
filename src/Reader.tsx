@@ -240,15 +240,9 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
               // 长章节首屏只排前几页；contain-intrinsic-size 按页图常见的 1200:2200 比例先占位（宽屏封顶 1362px、窄屏随宽度缩放），滚动条不会跳。
               style={{ contentVisibility: "auto", containIntrinsicSize: "auto min(1362px, 183vw)", scrollMarginTop: "64px" }}
             >
-              <img
-                src={page}
+              <ReaderImage page={page} eager={position === target}
                 alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
-                loading={position === target ? "eager" : "lazy"}
-                fetchPriority={position === target ? "high" : "auto"}
-                onLoad={position === target ? () => setReadyChapter(chapter.id) : undefined}
-                decoding="async"
-                className="mx-auto block w-full rounded-xl bg-ink-850"
-              />
+                onReady={() => setReadyChapter(chapter.id)} />
             </div>
           ))}
         </div>
@@ -293,5 +287,34 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
         </div>
       </div>
     </div>
+  );
+}
+
+function ReaderImage({page, alt, eager, onReady}: {
+  page: string; alt: string; eager: boolean; onReady: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  if (failed) return (
+    <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 px-4 text-center text-sm text-ink-200">
+      <p>{alt} 加载失败</p>
+      <button type="button" className="min-h-11 rounded-full border border-white/20 px-4"
+        onClick={() => { setRetry(n => n + 1); setFailed(false); }}>重试这一页</button>
+      <a href="https://status.lilyco42.top/" target="_blank" rel="noopener noreferrer"
+        className="inline-flex min-h-11 items-center underline underline-offset-4">查看服务状态</a>
+    </div>
+  );
+  const src = retry ? page + (page.includes("?") ? "&" : "?") + "r=" + retry : page;
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading={eager ? "eager" : "lazy"}
+      fetchPriority={eager ? "high" : "auto"}
+      onLoad={eager ? onReady : undefined}
+      onError={() => setFailed(true)}
+      decoding="async"
+      className="mx-auto block w-full rounded-xl bg-ink-850"
+    />
   );
 }

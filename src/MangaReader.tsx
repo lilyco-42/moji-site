@@ -46,6 +46,7 @@ const saveMdResume = (seriesId: string, chapter: string, page: number) => {
 export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapter }: Props) {
   const [data, setData] = useState<MdChapterPages | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, retry] = useState(0);
   const [loaded, setLoaded] = useState(0);
   // 单页失败要单独兜住：上游偶发漏传一张图（漫蛙 125300 那本就整章 404），
   // 不能因此让整话空白，也不能反复请求同一张坏图。
@@ -64,20 +65,24 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     setFailed(new Set());
     setRetries({});
     reported.current = 0;
-    mdChapter(chapterId)
-      .then((next) => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    mdChapter(chapterId, controller.signal)
+      .then(next => { if (alive) setData(next); })
+      .catch((err: unknown) => {
         if (!alive) return;
-        if (!next) {
-          setError("这一话取不到页图，换一话试试。");
-          return;
-        }
-        setData(next);
-      })
-      .catch(() => alive && setError("网络不给力，稍后重试。"));
+        const code = err instanceof Error ? err.message : "";
+        setError(code === "429" ? "请求过于频繁，请稍后再试。"
+          : code === "404" || code === "no_pages" ? "暂时找不到这一话的页图，请稍后重试或换一话。"
+          : controller.signal.aborted ? "章节请求超时，请稍后再试。"
+          : "暂时无法加载章节，请检查服务状态或稍后重试。");
+      }).finally(() => window.clearTimeout(timeout));
     return () => {
       alive = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [chapterId]);
+  }, [chapterId, attempt]);
 
   const target = useMemo(() => {
     const saved = loadMdResume(seriesId);
@@ -175,10 +180,17 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     return bits.filter(Boolean).join(" · ") || "本话";
   }, [data]);
 
+  const statusLink = <a href="https://status.lilyco42.top/" target="_blank" rel="noopener noreferrer"
+    className="inline-flex min-h-11 items-center text-sm text-ink-200 underline underline-offset-4">查看服务状态</a>;
+  const retryChapter = <button type="button" onClick={() => retry(n => n + 1)}
+    className="min-h-11 rounded-full bg-ink-100 px-5 text-sm text-ink-950">重试本话</button>;
+
   if (error) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-24 text-center text-sm text-ink-400">
-        <div>{error}</div>
+        <div role="alert">{error}</div>
+        {statusLink}
+        {retryChapter}
         <button
           type="button"
           onClick={onBack}
@@ -239,12 +251,14 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
           {data.pages.length > 0 && failed.size >= data.pages.length ? (
             <div className="mx-auto flex max-w-[560px] flex-col items-center gap-4 px-6 py-24 text-center">
               <AlertTriangle size={22} className="text-amber-400" />
-              <p className="text-[15px] text-ink-100">这一话的图源整话缺失</p>
+              <p className="text-[15px] text-ink-100">这一话的图片暂时无法加载</p>
               <p className="text-[13px] leading-relaxed text-ink-400">
-                上游（漫蛙）没有这 {data.pages.length} 页的原图，重试也取不到。
-                {data.next ? "可以直接看下一话。" : "这是最后一话了，回作品页换一部吧。"}
+                共 {data.pages.length} 页加载失败，可能与网络、服务或图源有关。
+                {data.next ? "可以直接看下一话。" : "请稍后重试。"}
               </p>
-              <div className="flex items-center gap-3">
+              {statusLink}
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {retryChapter}
                 {data.next ? (
                   <button
                     type="button"
@@ -277,7 +291,8 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
                 <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 border-y border-white/10 bg-ink-900 px-6 py-10 text-center">
                   <AlertTriangle size={20} className="text-amber-400" />
                   <p className="text-[13px] text-ink-200">第 {index + 1} 页加载失败</p>
-                  <p className="text-[12px] text-ink-500">图源偶尔会漏传单页，重试一次通常就好</p>
+                  <p className="text-[12px] text-ink-500">可以单独重试这一页，其他页面不受影响。</p>
+                  {statusLink}
                   <button
                     type="button"
                     onClick={() => retryPage(src)}
