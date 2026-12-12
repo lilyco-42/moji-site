@@ -1,0 +1,24 @@
+name: Account kit
+on:
+  pull_request:
+    paths: ['account-kit/**', '.github/workflows/account-kit.yml']
+  push:
+    branches: [main]
+    paths: ['account-kit/**', '.github/workflows/account-kit.yml']
+permissions:
+  contents: read
+jobs:
+  account-kit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: account-kit
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run preview

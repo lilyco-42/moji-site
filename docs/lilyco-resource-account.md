@@ -35,3 +35,5 @@ Deploy the issuer and Moji through their normal Pages build. After Cutout's
 resource account integration reaches its main branch, run the
 `Deploy Cutout Pages` workflow on the Moji main branch. Its credentials stay in
 the repository that already manages Cloudflare Pages.
+
+For new sites, see the [standalone account kit](../account-kit/README.md) for shared profiles, session revocation, OpenAPI and verified legacy mappings.
