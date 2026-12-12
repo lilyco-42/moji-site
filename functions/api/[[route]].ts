@@ -5,7 +5,7 @@ import {readableAliasRows} from "../../shared/readable-search.ts";
 import queryAliases from "../../shared/search-aliases.json" with { type: "json" };
 import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { type: "json" };
 import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
-import { coverIdentifier, kitsuCover, mangaDexArtwork, safeManwaCover } from "./_lib/catalog-cover";
+import { fetchCoverSource, coverIdentifier, kitsuCover, mangaDexArtwork, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
@@ -1652,9 +1652,8 @@ app.get("/catalog-cover/:id",context=>{
       let absent=false;
       for(const host of ["https://kitsu.app","https://kitsu.io"]){
         try{
-          const metadata=await fetch(host+"/api/edge/manga/"+key.id,{
-            headers:{Accept:"application/vnd.api+json"},redirect:"error",signal:AbortSignal.timeout(1800),
-          });
+          const metadata=await fetchCoverSource(host+"/api/edge/manga/"+key.id,
+            {Accept:"application/vnd.api+json"},1800);
           if(metadata.ok)return context.json({cover:kitsuCover(key.id,await metadata.json().catch(()=>null))});
           if(metadata.status===404)absent=true;
         }catch{}
@@ -1697,8 +1696,8 @@ app.get("/catalog-cover-image/:id",async context=>{
   const {cover}=await metadata.json() as {cover:string|null};
   if(!cover)return context.body(null,404);
   try{
-    const response=await fetch(cover,{redirect:"error",headers:{Accept:"image/jpeg,image/webp,image/png","User-Agent":"moji-site/1.0 (manga catalog reader)"},
-      signal:AbortSignal.timeout(3500)});
+    const response=await fetchCoverSource(cover,
+      {Accept:"image/jpeg,image/webp,image/png","User-Agent":"moji-site/1.0 (manga catalog reader)"},3500);
     const mime=(response.headers.get("content-type")??"").split(";")[0].trim().toLowerCase();
     if(!response.ok||!["image/jpeg","image/png","image/webp","image/avif"].includes(mime))return context.body(null,502,{"X-Moji-Cover-Stage":"image"});
     const out=new Response(response.body,{headers:{"Content-Type":mime,"X-Content-Type-Options":"nosniff",

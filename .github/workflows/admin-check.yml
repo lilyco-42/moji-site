@@ -24,6 +24,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node scripts/test-admin-access.mjs
+      - run: node scripts/test-catalog-cover.mjs
+      - run: node scripts/test-cover-runtime.mjs
       - run: node scripts/test-social-moderation.mjs
       - run: node scripts/test-comment-replies.mjs
       - run: node scripts/test-lilyco-account.mjs
