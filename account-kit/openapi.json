@@ -2,7 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lilyco Account Kit",
-    "version": "0.1.0"
+    "version": "0.2.0",
+    "description": "Account service for trusted sites. Only capability discovery is advertised to agents. Sign-in, profile access and session changes belong to the user. Never request credentials or session cookies."
   },
   "servers": [
     {
@@ -303,6 +304,45 @@
             "session": []
           }
         ]
+      }
+    },
+    "/capabilities": {
+      "get": {
+        "operationId": "accountCapabilities",
+        "summary": "List supported account operations",
+        "description": "Static service metadata only. No account data, login state or permission grants.",
+        "responses": {
+          "200": {
+            "description": "Site-independent service information",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "service",
+                    "version",
+                    "operations"
+                  ],
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "operations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

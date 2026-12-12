@@ -3,6 +3,7 @@ main = "worker.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 [vars]
+ROOT_DISCOVERY = false
 ISSUER = "https://moji.lilyco42.top/api/lilyco"
 SITES = { "https://books.example.org" = "books", "https://radio.example.org" = "radio" }
 SESSION_SECONDS = 86400

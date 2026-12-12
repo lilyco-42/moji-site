@@ -1,7 +1,8 @@
-import spec from "./openapi.json";
+import {discovery} from "./discovery";
 
 interface Env {
   DB: D1Database;
+  ROOT_DISCOVERY?: boolean;
   SITES: Record<string, string>;
   ISSUER: string;
   SESSION_SECONDS: number;
@@ -101,7 +102,10 @@ async function route(req: Request, env: Env) {
     return error(503,"configuration");
   if (req.method !== "GET" && req.headers.get("Origin") !== url.origin) return error(403,"origin");
   const key = req.method+" "+url.pathname;
-  if (key === "GET /api/account/openapi.json") return Response.json(spec);
+  if (req.method === "GET") {
+    const metadata = discovery(url.pathname,env.ROOT_DISCOVERY === true);
+    if (metadata) return metadata;
+  }
   if (key === "GET /api/account/start") return start(env,site);
   if (key === "GET /api/account/callback") return cookie(await finish(req,env,site,url),pending,"",0);
   const user = await profile(req,env);
