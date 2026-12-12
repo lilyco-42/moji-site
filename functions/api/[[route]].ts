@@ -56,6 +56,7 @@ type Bindings = {
   MOJI_SOCIAL_DB_LOCAL_DEV?: string;
   LILYCO_ACCOUNT_ENABLED?: string;
   MOJI_CATALOG_DB?: D1Database;
+  STATIC_CATALOG_SEARCH?: string;
   MOJI_MODERATION_ENABLED?: string;
   MOJI_ADMIN_USER_ID?: string;
 };
@@ -661,9 +662,8 @@ app.get("/search", (context) => {
   // 带 limit 的完整 URL 做 key，不同 limit 互不污染。
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
-  // The mode only decides how long to wait; both run the same ranking.
-  // Partial results are no-store, so both modes can safely share one final result.
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), schema: "6" }).toString();
+  // Keep the full catalog pass separate from the fast static index.
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), schema: "7", mode: complete ? "full" : "fast" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
@@ -736,9 +736,10 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       return context.json({ items: ranked(mw,local), mode: "rpc", backend: "postgres" });
     }
   }
-  const safe = escape(query.toLowerCase());
-  if (dbDown()) {
+  // Avoid scanning the full D1 catalog on every search cache miss.
+  if ((!complete && context.env.STATIC_CATALOG_SEARCH === "1") || dbDown()) {
     const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
+    if (!complete && !dbDown() && items.length < limit) markSearchPartial(context);
     const mw = await mergeLive(items);
     return context.json({
       items: ranked(mw,items),
@@ -746,6 +747,7 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
       backend: "static",
     });
   }
+  const safe = escape(query.toLowerCase());
   try {
     const statement = context.env.DB.prepare(
       "SELECT id, title, year, popularity, cover, source FROM series WHERE lower(title) LIKE ?1 ORDER BY popularity DESC LIMIT ?2",

@@ -118,10 +118,21 @@ app.use("*", async (c, next) => {
   if (c.req.method === "POST" && path !== "/api/lilyco/token" && c.req.header("Origin") !== origin) {
     return c.json({error:"请在 Lilyco 账号页操作"}, 403);
   }
+  if (c.req.method === "GET" && path === "/api/lilyco/session" && !sessionToken(c.req.header("Cookie"))) {
+    return c.json({error:"请先登录"},401);
+  }
   await prepareLilycoIssuer(c.env.DB);
   await next();
 });
-app.onError((_error,c)=>c.json({error:"账号服务暂不可用，请稍后重试"},503));
+app.onError((error, c) => {
+  const detail = error.message;
+  let code = "unavailable";
+  if (/daily row|quota|limit exceeded/i.test(detail)) code = "quota";
+  else if (/storage|SQLITE_FULL|maximum DB size/i.test(detail)) code = "storage";
+  else if (/no such table|no such index/i.test(detail)) code = "schema";
+  else if (/D1_ERROR/i.test(detail)) code = "database";
+  return c.json({error:"账号服务暂不可用，请稍后重试",code},503);
+});
 
 app.get("/health", async c => {
   await c.env.DB!.prepare("SELECT subject FROM lilyco_resource_accounts LIMIT 1").first();

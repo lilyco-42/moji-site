@@ -1,5 +1,7 @@
 # 墨页 · 十万册漫画目录
 
+[网站架构、业务分工与性能规划](docs/site-architecture.md) · [统一账号发布说明](docs/lilyco-resource-account.md)
+
 线上地址：
 
 - 主站 https://moji-1cx.pages.dev
