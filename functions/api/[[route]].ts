@@ -239,10 +239,7 @@ const restWrite = async (url: string, body: unknown, headers: Record<string, str
   }
 };
 
-// ---------- D1 不可用时的静态兜底（读 Pages 自己的 /search/*.json 资产） ----------
-// D1 免费额度是「每天十万行读」，十万册目录一次 LIKE 扫描就是十万行，一上午就能打满。
-// 打满后 /api/search、/api/trending、/api/series/* 全 5xx，站点看起来整个坏掉——
-// 但这些数据静态分片里都有一份，Worker 直接从 ASSETS 取、用同一套打分排一遍即可。
+// 构建时生成目录和词索引，避免未命中缓存的搜索扫描 D1 全表。
 
 type AssetEntry = [string, string, number, number, string, string];
 
@@ -436,7 +433,7 @@ const trending = async (context: Context, limit: number) => {
     if (items) return context.json({ items: items.map(row), backend: "postgres" });
     // Postgres 不可达时静默回落到 D1，站点不因为 Supabase 抖动而白屏。
   }
-  if (dbDown()) {
+  if (context.env.STATIC_CATALOG_SEARCH === "1" || dbDown()) {
     const hot = await assetJson<{ items: AssetEntry[] }>(context, "/search/hot.json");
     return context.json({ items: (hot?.items ?? []).slice(0, limit), backend: "static" });
   }
@@ -663,7 +660,7 @@ app.get("/search", (context) => {
   const complete = context.req.query("complete") === "1";
   const key = new URL("/api/search",context.req.url);
   // Keep the full catalog pass separate from the fast static index.
-  key.search = new URLSearchParams({ q: raw, limit: String(limit), schema: "7", mode: complete ? "full" : "fast" }).toString();
+  key.search = new URLSearchParams({ q: raw, limit: String(limit), schema: "8", mode: complete ? "full" : "fast" }).toString();
   return withEdgeCache(key.href, { seconds: 120 }, () => search(context, raw, limit, complete), p => context.executionCtx.waitUntil(p));
 });
 
@@ -737,9 +734,8 @@ const search = async (context: Context, raw: string, limit: number, complete: bo
     }
   }
   // Avoid scanning the full D1 catalog on every search cache miss.
-  if ((!complete && context.env.STATIC_CATALOG_SEARCH === "1") || dbDown()) {
+  if (context.env.STATIC_CATALOG_SEARCH === "1" || dbDown()) {
     const items = keepSearchCovers([...(await assetSearch(context, query, limit)), ...pinned]);
-    if (!complete && !dbDown() && items.length < limit) markSearchPartial(context);
     const mw = await mergeLive(items);
     return context.json({
       items: ranked(mw,items),
