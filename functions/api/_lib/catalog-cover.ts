@@ -32,3 +32,13 @@ export function safeManwaCover(raw:string):boolean {
       ["tu.mhttu.cc","tu.mwzu.cc"].includes(url.hostname) && /^\/en_images\/[a-z0-9/_\-.]{1,360}\.(?:jpg|jpeg|png|webp|avif)$/i.test(url.pathname);
   } catch { return false; }
 }
+
+// Workerd supports manual/follow. Reject redirects without contacting a second origin.
+export async function fetchCoverSource(url: string, headers: Record<string,string>, timeout: number) {
+  const response = await fetch(url,{headers,redirect:"manual",signal:AbortSignal.timeout(timeout)});
+  if(response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    throw new Error("Unexpected cover redirect");
+  }
+  return response;
+}
