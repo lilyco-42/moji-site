@@ -1,3 +1,4 @@
+import { Offline } from "./Offline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReadableSeries } from "./data";
@@ -153,21 +154,6 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
     };
   }, [chapter.id, chapter.pages.length, restored, series.id]);
 
-  // Only warm one next-chapter image once the reader is near the end.
-  const nextFirst = series.chapters[index + 1]?.pages[0];
-  const [readyChapter, setReadyChapter] = useState<string | null>(null);
-  const nearEnd = restored && readyChapter === chapter.id && seen >= Math.max(0, chapter.pages.length - 3);
-  useEffect(() => {
-    if (!nextFirst || !nearEnd || !allowReaderPrefetch()) return;
-    const timer = window.setTimeout(() => {
-      const image = new Image();
-      image.fetchPriority = "low";
-      image.decoding = "async";
-      image.src = nextFirst;
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [nearEnd, nextFirst]);
-
   const previous = series.chapters[index - 1];
   const next = series.chapters[index + 1];
 
@@ -242,7 +228,7 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
             >
               <ReaderImage page={page} eager={position === target}
                 alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
-                onReady={() => setReadyChapter(chapter.id)} />
+                />
             </div>
           ))}
         </div>
@@ -265,6 +251,7 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
             </div>
           )}
           {chapter.translation && <div className="mt-1">翻译：{chapter.translation}</div>}
+          <Offline series={series} chapter={chapter}/>
         </div>
 
         <div className="mt-6 flex items-center justify-between gap-3 pb-10">
@@ -290,8 +277,8 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
   );
 }
 
-function ReaderImage({page, alt, eager, onReady}: {
-  page: string; alt: string; eager: boolean; onReady: () => void;
+function ReaderImage({page, alt, eager}: {
+  page: string; alt: string; eager: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -311,7 +298,7 @@ function ReaderImage({page, alt, eager, onReady}: {
       alt={alt}
       loading={eager ? "eager" : "lazy"}
       fetchPriority={eager ? "high" : "auto"}
-      onLoad={eager ? onReady : undefined}
+
       onError={() => setFailed(true)}
       decoding="async"
       className="mx-auto block w-full rounded-xl bg-ink-850"

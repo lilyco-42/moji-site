@@ -7,6 +7,10 @@ on:
     paths:
       - 'src/AdminUsers.tsx'
       - 'functions/api/**'
+      - "functions/_middleware.ts"
+      - "reading.toml"
+      - "shared/reading.json"
+      - "scripts/reading-config.py"
       - '**/migrations/**'
       - 'scripts/test-*.mjs'
       - '.github/workflows/admin-check.yml'
@@ -23,6 +27,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: python3 scripts/reading-config.py && git diff --exit-code -- shared/reading.json
+      - run: node scripts/test-reader-gate.mjs
       - run: node scripts/test-admin-access.mjs
       - run: node scripts/test-catalog-cover.mjs
       - run: node scripts/test-cover-runtime.mjs

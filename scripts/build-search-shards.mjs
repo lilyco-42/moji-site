@@ -183,3 +183,18 @@ console.log(
   "injected_readable",
   injected,
 );
+
+// The browser needs counts until a chapter is explicitly opened. Pages Functions
+// read one trusted manifest, instead of parsing all 30,000 URLs on every open.
+const collection=JSON.parse(readFileSync(join(root,"public/readable.json"),"utf8"));
+const manifests=join(out,"reader");
+mkdirSync(manifests,{recursive:true});
+for(const book of collection.series){
+  if(!/^[A-Za-z0-9_-]+$/.test(book.id))throw Error("Invalid book ID");
+  writeFileSync(join(manifests,book.id+".json"),JSON.stringify(book));
+  for(const chapter of book.chapters){
+    chapter.pageCount=chapter.pages.length;
+    chapter.pages=[];
+  }
+}
+writeFileSync(join(out,"reader-index.json"),JSON.stringify(collection));

@@ -1,9 +1,10 @@
+import {ledger,post} from "./reading";
 import { sameMojiOrigin } from "./same-origin";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getSocialUser } from "./social-auth";
 
-type Env = {Bindings:{DB:D1Database}};
+type Env = {Bindings:{DB:D1Database;WISHES?:R2Bucket}};
 type TitleLookup = (id:string, request:Request) => Promise<string|null>;
 const now = () => Math.floor(Date.now()/1000);
 const goodId = (id:string) => /^[\p{L}\p{N}_.:-]{1,120}$/u.test(id) && id !== "." && id !== "..";
@@ -67,7 +68,11 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
     if(!user) return c.json({error:"请先登录"},401);
     if(!goodId(id)) return c.json({error:"作品编号无效"},400);
     const input=await c.req.json().catch(()=>null);
-    const body=typeof input?.body==="string"?input.body.trim():"";
+    const raw=typeof input?.body==="string"?input.body.trim():"";
+    const contribution=input?.kind===undefined?null:post(input.kind,raw,input.score);
+    if(input?.kind!==undefined&&(!contribution||input.replyTo!=null||!c.env.WISHES))
+      return c.json({error:"请填写有效的独立作品帖，检查字数及评分。"},400);
+    const body=contribution?.body??raw;
     if(!body || Array.from(body).length>500 || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(body)) return c.json({error:"评论需为 1–500 个字"},400);
     const parent = input?.replyTo;
     if (parent !== undefined && parent !== null && !commentIdOk(parent)) return c.json({error:"要回复的评论无效"},400);
@@ -83,6 +88,14 @@ export function socialRoutes(lookup: (id:string, req:Request, env:Env["Bindings"
         return c.json({error:"原评论已删除或不属于这部作品"},404);
       }
       return c.json({error:"评论发送太快，请稍后再试"},429);
+    }
+    if(contribution&&c.env.WISHES){
+      try{
+        const quota=await ledger(c.env.WISHES,user.id,{kind:"reward",task:contribution.task});
+        return c.json({ok:true,id:commentId,quota},201);
+      }catch{
+        return c.json({ok:true,id:commentId,rewardPending:true},201);
+      }
     }
     return c.json({ok:true,id:commentId},201);
   });

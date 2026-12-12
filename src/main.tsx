@@ -1,3 +1,4 @@
+import { LocalReader } from "./Reading";
 import {mergeSearchPasses} from "../shared/search-text.ts";
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -6,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdFind, mdLangLabel, rememberEntries, searchWithFallbackDetail, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
-import { Reader, loadResume } from "./Reader";
+import { loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
 import { useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
@@ -67,6 +68,20 @@ const navigate = (path: string) => {
 const emptyReadable: Readable = {generated_at:"", pages:0, series:[]};
 
 export function App() {
+  const account = useSocialAccount();
+  if (account.loading) return <p role="status" className="pt-24 text-center">正在检查登录状态…</p>;
+  if (account.unavailable) return <main className="mx-auto max-w-md px-5 py-24 text-center">
+    <p role="alert">账号服务暂时无法连接。请稍后重试，已保存的阅读记录不受影响。</p>
+    <button className="mt-4 min-h-11 rounded-full border border-white/20 px-5" onClick={()=>void account.refresh()}>重试</button>
+  </main>;
+  if (!account.user) return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
+    <div className="flex items-center gap-2 px-4 pt-12 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
+    <Suspense fallback={<p role="status">正在载入登录页…</p>}><AccountView account={account}/></Suspense>
+  </main>;
+  return <LibraryApp key={account.user.id} account={account}/>;
+}
+
+function LibraryApp({account}:{account:ReturnType<typeof useSocialAccount>}) {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
   const [readable, setReadable] = useState<Readable | null>(null);
   const [catalogError,setCatalogError]=useState(false);
@@ -81,7 +96,7 @@ export function App() {
   const [searchRetry,setSearchRetry]=useState(0);
   const [hot, setHot] = useState<Entry[]>([]);
   const [railOpen, setRailOpen] = useState(false);
-  const account = useSocialAccount();
+
   const readingRoute=route.view==="series"||route.view==="read";
   const shouldLoadReadable=readingRoute||route.view==="home"||route.view==="search"||requestedRailCatalog;
   const isHome=route.view==="home";
@@ -127,16 +142,14 @@ export function App() {
   useEffect(() => {
     if (!isHome) return;
     let alive = true;
-    trending(12).then((items) => {
+    loadHot().catch(()=>trending(12)).then((items) => {
       if (!alive) return;
       if (items) {
         rememberEntries(items);
         setHot(items.slice(0, 12));
         return;
       }
-      loadHot()
-        .then((all) => alive && setHot(all.slice(0, 12)))
-        .catch(() => undefined);
+      setHot([]);
     });
     return () => { alive = false; };
   }, [isHome]);
@@ -207,7 +220,7 @@ export function App() {
     const series = readableById.get(route.id);
     if (series) {
       return (
-        <Reader
+        <LocalReader key={JSON.stringify([series.id,route.chapter])}
           series={series}
           chapterId={route.chapter}
           onBack={() => navigate(`/series/${encodeURIComponent(series.id)}`)}
@@ -258,8 +271,7 @@ export function App() {
             <PanelLeft size={18} />
           </button>
           <div className="flex items-center gap-2 text-sm font-medium">
-            <BookOpen size={16} /> 墨页
-          </div>
+            <BookOpen size={16} /> 墨页</div><a className="ml-auto inline-flex min-h-11 items-center text-sm underline" href="#/account">额度与签到</a>
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
@@ -408,7 +420,7 @@ function Rail({
           </button>
           <a href="#/recommend" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Sparkles size={15} aria-hidden="true" />为你推荐</a>
           <a href="#/rank" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
-          <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏 / 登录</a>
+          <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏与签到</a>
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -562,7 +574,7 @@ function Home({
       if (!saved) continue;
       const chapter = series.chapters.find(item => item.id === saved.chapter);
       if (!chapter) continue;
-      items.push({ series, chapter, page: saved.page, total: chapter.pages.length });
+      items.push({ series, chapter, page: saved.page, total: chapter.pageCount });
       if (items.length === 4) break;
     }
     return items;
@@ -646,7 +658,7 @@ function Home({
                     <div className="truncate text-[14px] text-ink-100">{item.title}</div>
                     <div className="truncate text-[11px] text-ink-300">
                       {item.chapters.length} 集 · 
-                      {item.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0).toLocaleString("zh-CN")} 页 · {item.license}
+                      {item.chapters.reduce((sum, chapter) => sum + chapter.pageCount, 0).toLocaleString("zh-CN")} 页 · {item.license}
                     </div>
                   </div>
                   <ChevronRight size={16} className="shrink-0 text-ink-400" />
@@ -985,6 +997,7 @@ function SeriesView({
   useEffect(() => {
     let alive = true;
     setEntry(lookupEntry(id) ?? null);
+    if (series) return;
     detail(id).then((next) => {
       if (!alive) return;
       setRecord(next);
@@ -1035,11 +1048,11 @@ function SeriesView({
         if (found < 0) return null;
         const chapter = series.chapters[found]!;
         // 读完最后一卷最后一页就不再提示续读
-        const atEnd = found === series.chapters.length - 1 && saved.page >= chapter.pages.length - 1;
+        const atEnd = found === series.chapters.length - 1 && saved.page >= chapter.pageCount - 1;
         return atEnd ? null : { chapter, page: saved.page };
       })()
     : null;
-  const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pages.length, 0) ?? 0;
+  const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pageCount, 0) ?? 0;
 
   if (!entry && !series && !record) {
     return <div className="mx-auto max-w-2xl px-4 py-20 text-center text-sm text-ink-400">正在读取…</div>;
@@ -1165,7 +1178,7 @@ function SeriesView({
               >
                 <span className="w-9 shrink-0 text-ink-400">{String(index + 1).padStart(2, "0")}</span>
                 <span className="min-w-0 flex-1 truncate text-ink-100">{chapter.title}</span>
-                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages.length} 页</span>
+                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pageCount} 页</span>
               </button>
             ))}
           </div>

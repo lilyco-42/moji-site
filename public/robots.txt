@@ -1,5 +1,2 @@
 User-agent: *
-Allow: /
-Disallow: /api/
-
-Sitemap: https://moji.lilyco42.top/sitemap.xml
+Disallow: /

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import rules from "../shared/reading.json";
 import { mdChapter, mdLangLabel } from "./data";
 import type { MdChapterPages } from "./data";
-import { allowReaderPrefetch, pageNearLine } from "./Reader";
+import { pageNearLine } from "./Reader";
 
 type Props = {
   seriesId: string;
@@ -52,7 +53,6 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
   // 不能因此让整话空白，也不能反复请求同一张坏图。
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const [retries, setRetries] = useState<Record<string, number>>({});
-  const [seen, setSeen] = useState(0);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
   const reported = useRef(0);
 
@@ -61,7 +61,6 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     setData(null);
     setError(null);
     setLoaded(0);
-    setSeen(0);
     setFailed(new Set());
     setRetries({});
     reported.current = 0;
@@ -72,7 +71,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       .catch((err: unknown) => {
         if (!alive) return;
         const code = err instanceof Error ? err.message : "";
-        setError(code === "429" ? "请求过于频繁，请稍后再试。"
+        setError(code === "quota" ? rules.ui.limit : code === "429" ? "请求过于频繁，请稍后再试。"
           : code === "404" || code === "no_pages" ? "暂时找不到这一话的页图，请稍后重试或换一话。"
           : controller.signal.aborted ? "章节请求超时，请稍后再试。"
           : "暂时无法加载章节，请检查服务状态或稍后重试。");
@@ -98,7 +97,6 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       if (target) pageRefs.current[target]?.scrollIntoView({ block: "start" });
       else window.scrollTo(0, 0);
       reported.current = target;
-      setSeen(target);
     });
     return () => cancelAnimationFrame(frame);
   }, [data, target]);
@@ -113,7 +111,6 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
         const current = pageNearLine(pageRefs.current, 80, data.pages.length);
         if (current === reported.current) return;
         reported.current = current;
-        setSeen(current);
         saveMdResume(seriesId, chapterId, current);
       });
     };
@@ -123,24 +120,6 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       if (frame) cancelAnimationFrame(frame);
     };
   }, [data, chapterId, seriesId]);
-
-  // Do not let a cold next-chapter request compete with the current image.
-  const nearEnd = Boolean(data && loaded && seen >= Math.max(0, data.pages.length - 3));
-  useEffect(() => {
-    if (!data?.next || !nearEnd || !allowReaderPrefetch()) return;
-    const nextId = data.next;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      void mdChapter(nextId).then((next) => {
-        if (!active || !next?.pages[0]) return;
-        const img = new Image();
-        img.fetchPriority = "low";
-        img.decoding = "async";
-        img.src = next.pages[0];
-      }).catch(() => undefined);
-    }, 500);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [data?.next, nearEnd]);
 
   const pageSrc = useCallback((src: string) => {
     const retry = Object.hasOwn(retries, src) ? retries[src] : 0;
@@ -189,6 +168,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-24 text-center text-sm text-ink-400">
         <div role="alert">{error}</div>
+        <a className="inline-flex min-h-11 items-center underline" href="#/account">查看额度与签到</a>
         {statusLink}
         {retryChapter}
         <button
