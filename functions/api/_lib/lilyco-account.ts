@@ -1,3 +1,4 @@
+import type {ResourceBindings, ResourceStore} from "./resource-store";
 import { communityUserId } from "./lilyco-community-link";
 import { exchangeLilycoGrant } from "./lilyco-issuer";
 
@@ -5,7 +6,7 @@ const issuer = "https://moji.lilyco42.top/api/lilyco";
 const pendingCookie = "__Host-moji_lilyco_pending";
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 
-export type LilycoAccountBindings = { LILYCO_ACCOUNT_ENABLED?: string; MOJI_CATALOG_DB?: D1Database };
+export type LilycoAccountBindings = ResourceBindings & { LILYCO_ACCOUNT_ENABLED?: string };
 export type MojiAccount = { id: string; username: string };
 
 function base64url(data: Uint8Array) {
@@ -39,7 +40,7 @@ export async function beginLilycoLogin(user: MojiAccount | null) {
   };
 }
 
-export async function acceptLilycoLogin(db: D1Database, url: string, cookie: string | undefined, user: MojiAccount | null) {
+export async function acceptLilycoLogin(db: ResourceStore, url: string, cookie: string | undefined, user: MojiAccount | null) {
   const query = new URL(url).searchParams;
   const code = query.get("code");
   const state = query.get("state");
@@ -51,7 +52,7 @@ export async function acceptLilycoLogin(db: D1Database, url: string, cookie: str
   return (await exchangeLilycoGrant(db, "moji", code, verifier))?.id ?? null;
 }
 
-export async function findOrLinkLilycoAccount(db: D1Database, links: D1Database, subject: string, legacy: MojiAccount | null) {
+export async function findOrLinkLilycoAccount(db: D1Database, links: ResourceStore, subject: string, legacy: MojiAccount | null) {
   const id = await communityUserId(links, subject, legacy?.id);
   if (!id) return null;
   if (id === "lilyco:" + subject) {

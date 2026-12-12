@@ -1,3 +1,5 @@
+import {exchangeLilycoGrant} from "./lilyco-issuer";
+import {resourceStore} from "./resource-store";
 import {
   acceptLilycoLogin, beginLilycoLogin, findOrLinkLilycoAccount, lilycoAccountEnabled, pendingHeader,
   type LilycoAccountBindings,
@@ -263,6 +265,30 @@ export function createAuthRoutes() {
     const state=user ? await emailState(c.env,user.id) : {email:null,pendingEmail:null};
     return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),lilycoEnabled:lilycoAccountEnabled(c.env),...state});
   });
+  auth.use("/lilyco/cutout", bodyLimit({maxSize: 2048, onError: c => c.json({ok:false},413)}));
+  auth.post("/lilyco/cutout", async c => {
+    if (!lilycoAccountEnabled(c.env) || c.req.header("Origin") !== "https://cutout.lilyco42.top"
+        || c.req.header("Cookie")) return c.json({ok:false},403);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object") return c.json({ok:false},400);
+    const {code, verifier, previous} = body as Record<string,unknown>;
+    const opaque = /^[A-Za-z0-9_-]{43}$/;
+    if (typeof code !== "string" || !opaque.test(code) || typeof verifier !== "string" || !opaque.test(verifier)
+        || (previous !== null && (typeof previous !== "string" || !/^[a-f0-9]{64}$/.test(previous)))) {
+      return c.json({ok:false},400);
+    }
+    const store = resourceStore(c.env);
+    const subject = await exchangeLilycoGrant(store, "cutout", code, verifier);
+    if (!subject) return c.json({ok:false},401);
+    // Only the existing community session can prove ownership of a legacy profile.
+    const current = previous ? await getSocialUser({
+      env: c.env, req: {header: name => name === "Cookie" ? COOKIE + "=" + previous : undefined},
+    }) : null;
+    if (previous && !current) return c.json({ok:false},401);
+    const user = await findOrLinkLilycoAccount(c.env.DB!, store, subject.id, current);
+    return user ? c.json(user) : c.json({ok:false},409);
+  });
+
   auth.get("/lilyco/start", async c => {
     if (!lilycoAccountEnabled(c.env)) return c.notFound();
     c.header("Referrer-Policy", "no-referrer");
@@ -275,7 +301,7 @@ export function createAuthRoutes() {
     if (!lilycoAccountEnabled(c.env)) return c.notFound();
     c.header("Referrer-Policy", "no-referrer");
     const current = await getSocialUser(c);
-    const links = c.env.MOJI_CATALOG_DB ?? c.env.DB!;
+    const links = resourceStore(c.env);
     const subject = await acceptLilycoLogin(links, c.req.url, c.req.header("Cookie"), current).catch(() => null);
     if (!subject) {
       c.header("Set-Cookie", pendingHeader("", 0));
