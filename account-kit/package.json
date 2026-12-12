@@ -1,0 +1,17 @@
+{
+  "name":"lilyco-account-kit",
+  "private":true,
+  "type":"module",
+  "scripts":{
+    "check":"tsc --noEmit --strict --skipLibCheck --types @cloudflare/workers-types --target es2022 --module esnext --moduleResolution bundler --resolveJsonModule worker.ts",
+    "test":"node test.mjs && node test-links.mjs",
+    "preview":"wrangler deploy --dry-run"
+  },
+  "devDependencies":{
+    "@cloudflare/workers-types":"5.20261202.1",
+    "esbuild":"0.25.12",
+    "miniflare":"5.20261129.0-beta",
+    "typescript":"5.9.3",
+    "wrangler":"4.170.0"
+  }
+}
