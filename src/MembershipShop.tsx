@@ -47,6 +47,15 @@ type DevKeyStatus = {
   key: { prefix: string; createdAt: number } | null;
 };
 
+type WalletResponse = {
+  ok: boolean;
+  paidPoints: number;
+  tier: string;
+  member: boolean;
+  memberUntil: number;
+  orders: { orderId: string; tier: string; pointsCost: number; createdAt: number }[];
+};
+
 const TIER_STYLES: Record<TierSpec["id"], { shell: string; badge: string; accent: string }> = {
   free: {
     shell: "border-white/10 bg-ink-850/70",
@@ -74,6 +83,8 @@ const TIER_STYLES: Record<TierSpec["id"], { shell: string; badge: string; accent
 export function MembershipShop({ signedIn }: { signedIn: boolean }) {
   const [plans, setPlans] = useState<PlansResponse | null>(null);
   const [devStatus, setDevStatus] = useState<DevKeyStatus | null>(null);
+  const [walletInfo, setWalletInfo] = useState<WalletResponse | null>(null);
+  const [redeemingTier, setRedeemingTier] = useState<string | null>(null);
   const [newPlainKey, setNewPlainKey] = useState("");
   const [receiptInput, setReceiptInput] = useState("");
   const [fulfillStatus, setFulfillStatus] = useState<{ busy?: boolean; notice?: string; error?: string }>({});
@@ -85,15 +96,56 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
   const loadDevKeys = async () => {
     if (!signedIn) return;
     try {
-      const res = await fetch("/api/membership/dev-keys", {
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      if (res.ok) {
-        setDevStatus((await res.json()) as DevKeyStatus);
+      const [keyRes, walletRes] = await Promise.all([
+        fetch("/api/membership/dev-keys", { credentials: "same-origin", cache: "no-store" }),
+        fetch("/api/membership/wallet", { credentials: "same-origin", cache: "no-store" }),
+      ]);
+      if (keyRes.ok) {
+        setDevStatus((await keyRes.json()) as DevKeyStatus);
+      }
+      if (walletRes.ok) {
+        setWalletInfo((await walletRes.json()) as WalletResponse);
       }
     } catch {
       // ignore
+    }
+  };
+
+  const handleServerlessRedeem = async (tier: TierSpec) => {
+    if (!signedIn) {
+      window.location.hash = "#/account";
+      return;
+    }
+    const cost = Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10));
+    if (!confirm(`使用 ${cost} 实付积分立即开通墨页 ${tier.name} 会员（${plans?.membershipDays ?? 30} 天）？`)) {
+      return;
+    }
+    setRedeemingTier(tier.id);
+    setFulfillStatus({});
+    try {
+      const res = await fetch("/api/membership/redeem", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tier: tier.id, idempotencyKey: crypto.randomUUID() }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        order?: { orderId: string };
+        paidPoints?: number;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "积分兑换失败");
+      }
+      setFulfillStatus({
+        notice: `开通成功（订单 ${data.order?.orderId ?? ""}）！已生效 ${tier.name} 档位，剩余 ${data.paidPoints ?? 0} 积分。`,
+      });
+      await loadDevKeys();
+    } catch (e) {
+      setFulfillStatus({ error: e instanceof Error ? e.message : "兑换失败" });
+    } finally {
+      setRedeemingTier(null);
     }
   };
 
@@ -256,6 +308,32 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
         </div>
       )}
 
+      {signedIn && walletInfo && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D4AF37]/30 bg-[#1a1711] px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-ink-300">
+              当前实付积分余额：
+              <strong className="ml-1 font-mono text-base text-[#E6C875]">
+                {walletInfo.paidPoints}
+              </strong>
+              <span className="ml-1 text-ink-400">（¥1 = 10 积分）</span>
+            </span>
+            <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-[11px] text-ink-200">
+              当前档位：{walletInfo.tier.toUpperCase()}
+            </span>
+          </div>
+          <a
+            href="https://lilyco42.top/#/shop"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-[#E6C875] hover:underline"
+          >
+            去 lilyco42.top 充值积分（支付宝 / 爱发电）
+            <ArrowUpRight size={13} />
+          </a>
+        </div>
+      )}
+
       {/* Go / Plus / Pro Metallic Tier Cards */}
       <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
         {(plans?.tiers.filter((t) => t.id !== "free") ?? []).map((tier) => {
@@ -324,17 +402,18 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
                 </ul>
               </div>
 
-              <a
-                href={`https://lilyco42.top/#/shop?tab=ecosystem&sku=moji_${tier.id}`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-5 flex min-h-10 items-center justify-center gap-1 rounded-xl border border-[#D4AF37]/35 bg-white/5 text-xs font-semibold text-ink-100 no-underline transition hover:bg-white/10"
+              <button
+                type="button"
+                disabled={redeemingTier !== null}
+                onClick={() => void handleServerlessRedeem(tier)}
+                className="mt-5 flex min-h-10 w-full items-center justify-center gap-1 rounded-xl border border-[#D4AF37]/45 bg-[#E6C875] text-xs font-bold text-[#141417] transition hover:brightness-105 disabled:opacity-50"
               >
-                {isCurrent
-                  ? "续费 / 升级档位"
-                  : `用 ${Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10))} 积分兑换 ${tier.name}`}
-                <ArrowUpRight size={13} />
-              </a>
+                {redeemingTier === tier.id
+                  ? "兑换开通中…"
+                  : isCurrent
+                    ? `用 ${Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10))} 积分续费 ${tier.name}`
+                    : `用 ${Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10))} 积分立即开通 ${tier.name}`}
+              </button>
             </div>
           );
         })}

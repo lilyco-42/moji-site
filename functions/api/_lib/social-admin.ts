@@ -1,4 +1,5 @@
-import {ledger} from "./reading";
+import {isPaidTier, ledger} from "./reading";
+import {mutateServerlessWallet} from "./membership";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { readLoginDevice } from "./login-device";
@@ -40,11 +41,31 @@ export function createAdminRoutes() {
     if(!validSocialUserId(id)||!c.env.WISHES||!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(id).first())
       return c.json({error:"账号不存在"},404);
     const body:unknown=await c.req.json().catch(()=>null);
-    if(!body||typeof body!=="object"||!("active" in body)||typeof body.active!=="boolean"||Object.keys(body).length!==1)
+    if(!body||typeof body!=="object"||!("active" in body)||typeof body.active!=="boolean")
       return c.json({error:"会员状态无效"},400);
-    const audit={actor:c.get("admin").id,subject:id,active:body.active,at:Date.now()};
+    const tier = "tier" in body && isPaidTier(body.tier) ? body.tier : undefined;
+    const audit={actor:c.get("admin").id,subject:id,active:body.active,tier:tier??"go",at:Date.now()};
     await c.env.WISHES.put("reader-admin/v1/"+crypto.randomUUID(),JSON.stringify(audit));
-    return c.json(await ledger(c.env.WISHES,id,{kind:"membership",active:body.active}));
+    return c.json(await ledger(c.env.WISHES,id,{kind:"membership",active:body.active,tier}));
+  });
+  router.post("/users/:id/points",async c=>{
+    const id=c.req.param("id");
+    if(!validSocialUserId(id)||!c.env.WISHES||!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(id).first())
+      return c.json({error:"账号不存在"},404);
+    const body=await c.req.json().catch(()=>null) as {delta?:unknown;note?:unknown}|null;
+    const delta=typeof body?.delta==="number"&&Number.isInteger(body.delta)&&body.delta!==0&&Math.abs(body.delta)<=1000000?body.delta:0;
+    const note=typeof body?.note==="string"&&body.note.trim()?body.note.trim().slice(0,120):"管理员积分调整";
+    if(!delta)return c.json({error:"积分变动值无效"},400);
+    const paidPoints=await mutateServerlessWallet(c.env.WISHES,id,w=>{
+      const next=w.paidPoints+delta;
+      if(next<0)throw new Error("negative_balance");
+      w.paidPoints=next;
+      w.ledger=[{id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust" as const,note,createdAt:Date.now()},...w.ledger].slice(0,80);
+      return {changed:true,result:next};
+    }).catch(()=>null);
+    if(paidPoints===null)return c.json({error:"余额不能为负"},400);
+    await c.env.WISHES.put("reader-admin/v1/"+crypto.randomUUID(),JSON.stringify({actor:c.get("admin").id,subject:id,delta,note,at:Date.now()}));
+    return c.json({ok:true,userId:id,paidPoints});
   });
   router.get("/users",async c=>{
     const page=readPage(c.req.query("page")), q=(c.req.query("q")??"").trim();

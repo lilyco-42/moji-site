@@ -39,6 +39,76 @@ type UserDevKeyMeta = {
   createdAt: number;
 };
 
+type WalletLedgerEntry = {
+  id: string;
+  delta: number;
+  kind: "redeem" | "credit" | "adjust";
+  note: string;
+  createdAt: number;
+};
+
+type WalletOrderEntry = {
+  orderId: string;
+  tier: "go" | "plus" | "pro";
+  pointsCost: number;
+  createdAt: number;
+};
+
+type ServerlessWallet = {
+  paidPoints: number;
+  ledger: WalletLedgerEntry[];
+  orders: WalletOrderEntry[];
+  idempotencyKeys: Record<string, string>;
+};
+
+const emptyWallet = (): ServerlessWallet => ({
+  paidPoints: 0,
+  ledger: [],
+  orders: [],
+  idempotencyKeys: {},
+});
+
+export async function readServerlessWallet(
+  bucket: R2Bucket,
+  userId: string,
+): Promise<ServerlessWallet> {
+  const obj = await bucket.get("wallet/v1/" + encodeURIComponent(userId));
+  if (!obj) return emptyWallet();
+  const parsed = await obj.json<Partial<ServerlessWallet>>().catch(() => null);
+  return {
+    paidPoints: Number(parsed?.paidPoints) || 0,
+    ledger: Array.isArray(parsed?.ledger) ? parsed.ledger : [],
+    orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
+    idempotencyKeys:
+      parsed?.idempotencyKeys && typeof parsed.idempotencyKeys === "object"
+        ? parsed.idempotencyKeys
+        : {},
+  };
+}
+
+export async function mutateServerlessWallet<T>(
+  bucket: R2Bucket,
+  userId: string,
+  fn: (wallet: ServerlessWallet) => { changed: boolean; result: T },
+): Promise<T> {
+  const key = "wallet/v1/" + encodeURIComponent(userId);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const obj = await bucket.get(key);
+    const current: ServerlessWallet = obj
+      ? {
+          ...emptyWallet(),
+          ...((await obj.json<Partial<ServerlessWallet>>().catch(() => ({}))) ?? {}),
+        }
+      : emptyWallet();
+    const { changed, result } = fn(current);
+    if (!changed) return result;
+    const onlyIf = obj ? { etagMatches: obj.etag } : { etagDoesNotMatch: "*" };
+    if (await bucket.put(key, JSON.stringify(current), { onlyIf })) return result;
+    await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+  }
+  throw new Error("wallet_conflict");
+}
+
 type LocalBook = {
   id: string;
   title?: string;
@@ -205,6 +275,126 @@ export function membershipRoutes() {
     }
     await next();
   });
+
+  app.get("/wallet", async (c) => {
+    const user = await getSocialUser(c);
+    if (!user) return c.json({ error: "请先登录" }, 401);
+    const [wallet, quota] = await Promise.all([
+      readServerlessWallet(c.env.WISHES, user.id),
+      ledger(c.env.WISHES, user.id, { kind: "status" }),
+    ]);
+    return c.json({
+      ok: true,
+      paidPoints: wallet.paidPoints,
+      tier: quota.tier,
+      member: quota.member,
+      memberUntil: quota.memberUntil,
+      dailyWorks: quota.total,
+      sharesUsed: quota.sharesUsed,
+      sharesLimit: quota.sharesLimit,
+      apiUsed: quota.apiUsed,
+      apiLimit: quota.apiLimit,
+      orders: wallet.orders.slice(0, 20),
+      ledger: wallet.ledger.slice(0, 30),
+    });
+  });
+
+  app.post(
+    "/redeem",
+    bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "请求体过大" }, 413) }),
+    async (c) => {
+      const user = await getSocialUser(c);
+      if (!user) return c.json({ error: "请先登录墨页账号" }, 401);
+      const body = (await c.req.json().catch(() => null)) as {
+        tier?: unknown;
+        idempotencyKey?: unknown;
+      } | null;
+      if (!isPaidTier(body?.tier)) {
+        return c.json({ error: "无效的会员档位（仅支持 go / plus / pro）" }, 400);
+      }
+      const tier = body.tier;
+      const spec = tiers[tier];
+      const pointsCost = Math.round(spec.priceCny * 10);
+      const idem =
+        typeof body?.idempotencyKey === "string" &&
+        body.idempotencyKey.trim().length > 0 &&
+        body.idempotencyKey.trim().length <= 80
+          ? body.idempotencyKey.trim()
+          : undefined;
+
+      type RedeemOutcome =
+        | { ok: true; order: WalletOrderEntry; paidPoints: number; replayed: boolean }
+        | { ok: false; required: number; available: number };
+
+      const outcome = await mutateServerlessWallet<RedeemOutcome>(
+        c.env.WISHES,
+        user.id,
+        (wallet) => {
+          if (idem && wallet.idempotencyKeys[idem]) {
+            const existingOrderId = wallet.idempotencyKeys[idem];
+            const existingOrder = wallet.orders.find((o) => o.orderId === existingOrderId);
+            if (existingOrder) {
+              return {
+                changed: false,
+                result: { ok: true, order: existingOrder, paidPoints: wallet.paidPoints, replayed: true },
+              };
+            }
+          }
+          if (wallet.paidPoints < pointsCost) {
+            return {
+              changed: false,
+              result: { ok: false, required: pointsCost, available: wallet.paidPoints },
+            };
+          }
+          const now = Date.now();
+          const orderId = "MOJI-" + randomHex(8).toUpperCase();
+          const order: WalletOrderEntry = { orderId, tier, pointsCost, createdAt: now };
+          wallet.paidPoints -= pointsCost;
+          wallet.orders = [order, ...wallet.orders].slice(0, 50);
+          wallet.ledger = [
+            {
+              id: orderId,
+              delta: -pointsCost,
+              kind: "redeem" as const,
+              note: `兑换墨页 ${spec.name} 会员（${rules.membershipDays} 天）`,
+              createdAt: now,
+            },
+            ...wallet.ledger,
+          ].slice(0, 80);
+          if (idem) wallet.idempotencyKeys[idem] = orderId;
+          return {
+            changed: true,
+            result: { ok: true, order, paidPoints: wallet.paidPoints, replayed: false },
+          };
+        },
+      );
+
+      if (!outcome.ok) {
+        return c.json(
+          {
+            ok: false,
+            error: `实付积分不足：需要 ${outcome.required} 积分，当前余额 ${outcome.available} 积分。请先前往 lilyco42.top 充值积分。`,
+            required: outcome.required,
+            available: outcome.available,
+          },
+          402,
+        );
+      }
+
+      const quota = await ledger(c.env.WISHES, user.id, {
+        kind: "membership",
+        active: true,
+        tier,
+      });
+      return c.json({
+        ok: true,
+        order: outcome.order,
+        paidPoints: outcome.paidPoints,
+        replayed: outcome.replayed,
+        quota,
+      });
+    },
+  );
 
   app.get("/plans", (c) => {
     return c.json({
