@@ -751,12 +751,51 @@ async function queryAfdianOrder(
   return data?.ec === 200 && Array.isArray(data.data?.list) ? data.data.list : [];
 }
 
+const ALLOWED_WALLET_ORIGINS = new Set([
+  "https://moji.lilyco42.top",
+  "https://lilyco42.top",
+  "https://cutout.lilyco42.top",
+  "https://moji-1cx.pages.dev",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://127.0.0.1:8788",
+]);
+
+function isAllowedWalletOrigin(requestUrl: string, origin: string | undefined): boolean {
+  if (!origin) return sameMojiOrigin(requestUrl, origin);
+  if (ALLOWED_WALLET_ORIGINS.has(origin)) return true;
+  return sameMojiOrigin(requestUrl, origin);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function extractLegacyToken(raw: string): string {
+  const trimmed = raw.trim();
+  const match = /\/sub\/([A-Za-z0-9_-]{8,128})/.exec(trimmed);
+  if (match) return match[1];
+  return /^[A-Za-z0-9_-]{8,128}$/.test(trimmed) ? trimmed : "";
+}
+
 // --- Hono Router mounted at /api/wallet ---
 
 export function unifiedWalletRoutes() {
   const router = new Hono<{ Bindings: UnifiedWalletEnv }>();
 
   router.use("*", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (origin && ALLOWED_WALLET_ORIGINS.has(origin)) {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Access-Control-Allow-Credentials", "true");
+      c.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      c.header("Vary", "Origin");
+    }
+    if (c.req.method === "OPTIONS") {
+      return c.body(null, 204);
+    }
     c.header("Cache-Control", "no-store");
     await next();
   });
@@ -810,7 +849,7 @@ export function unifiedWalletRoutes() {
     "/redeem",
     bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: "请求体过大" }, 413) }),
     async (c) => {
-      if (!sameMojiOrigin(c.req.url, c.req.header("origin"))) {
+      if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
         return c.json({ error: "拒绝跨站请求" }, 403);
       }
       const user = await getSocialUser(c);
@@ -854,12 +893,78 @@ export function unifiedWalletRoutes() {
     },
   );
 
+  // One-time idempotent migration of legacy lilyco42.top VPS wallet balance into unified Supabase wallet
+  router.post(
+    "/migrate-legacy",
+    bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "请求体过大" }, 413) }),
+    async (c) => {
+      if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
+        return c.json({ error: "拒绝跨站请求" }, 403);
+      }
+      const user = await getSocialUser(c);
+      if (!user) return c.json({ error: "请先登录统一账号" }, 401);
+
+      const body = (await c.req.json().catch(() => null)) as { legacyToken?: string } | null;
+      const token = extractLegacyToken(String(body?.legacyToken ?? ""));
+      if (!token) {
+        return c.json({ error: "请粘贴有效的 lilyco42.top 订阅链接或 sub_ 令牌" }, 400);
+      }
+
+      const upstream = await fetch("https://lilyco42.top/wallet-api/balance", {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      }).catch(() => null);
+
+      if (!upstream || !upstream.ok) {
+        return c.json({ error: "无法核验 lilyco42.top 历史钱包，请检查订阅链接是否正确" }, 400);
+      }
+
+      const parsed = (await upstream.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { balance?: number; paid_balance?: number; bonus_balance?: number };
+      } | null;
+
+      if (!parsed?.ok || !parsed.data) {
+        return c.json({ error: "历史钱包返回数据异常" }, 502);
+      }
+
+      const paidBalance = Math.max(0, Math.trunc(Number(parsed.data.paid_balance ?? 0)));
+      const bonusBalance = Math.max(0, Math.trunc(Number(parsed.data.bonus_balance ?? 0)));
+      if (paidBalance + bonusBalance <= 0) {
+        return c.json({ error: "该 lilyco42.top 账户当前可迁移积分为 0" }, 400);
+      }
+
+      const tokenHash = await sha256Hex(token);
+      const refId = `legacy-vps:${tokenHash.slice(0, 24)}`;
+
+      const result = await creditUnifiedWallet(c.env, {
+        userId: user.id,
+        paidDelta: paidBalance,
+        bonusDelta: bonusBalance,
+        kind: "migrate",
+        refType: "legacy_vps",
+        refId,
+        note: `从 lilyco42.top 历史钱包一次性迁移（实付 ${paidBalance} / 赠送 ${bonusBalance}）`,
+      });
+
+      return c.json({
+        ok: true,
+        migratedPaid: result.duplicated ? 0 : paidBalance,
+        migratedBonus: result.duplicated ? 0 : bonusBalance,
+        ...result,
+      });
+    },
+  );
+
   // Create a serverless Afdian top-up intent
   router.post(
     "/topup/afdian",
     bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: "请求体过大" }, 413) }),
     async (c) => {
-      if (!sameMojiOrigin(c.req.url, c.req.header("origin"))) {
+      if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
         return c.json({ error: "拒绝跨站请求" }, 403);
       }
       const user = await getSocialUser(c);
@@ -902,7 +1007,7 @@ export function unifiedWalletRoutes() {
     "/topup/afdian/check",
     bodyLimit({ maxSize: 2048, onError: (c) => c.json({ error: "请求体过大" }, 413) }),
     async (c) => {
-      if (!sameMojiOrigin(c.req.url, c.req.header("origin"))) {
+      if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
         return c.json({ error: "拒绝跨站请求" }, 403);
       }
       const user = await getSocialUser(c);

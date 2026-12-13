@@ -117,6 +117,8 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
   const [topupPacks, setTopupPacks] = useState<TopupPack[]>([]);
   const [topupIntent, setTopupIntent] = useState<TopupIntentState | null>(null);
   const [topupBusy, setTopupBusy] = useState(false);
+  const [legacyToken, setLegacyToken] = useState("");
+  const [migratingLegacy, setMigratingLegacy] = useState(false);
   const [redeemingTier, setRedeemingTier] = useState<string | null>(null);
   const [newPlainKey, setNewPlainKey] = useState("");
   const [fulfillStatus, setFulfillStatus] = useState<{ busy?: boolean; notice?: string; error?: string }>({});
@@ -206,6 +208,41 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
       setFulfillStatus({ error: e instanceof Error ? e.message : "创建充值订单失败" });
     } finally {
       setTopupBusy(false);
+    }
+  };
+
+  const handleMigrateLegacy = async () => {
+    if (!legacyToken.trim()) return;
+    setMigratingLegacy(true);
+    setFulfillStatus({});
+    try {
+      const res = await fetch("/api/wallet/migrate-legacy", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ legacyToken: legacyToken.trim() }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        duplicated?: boolean;
+        migratedPaid?: number;
+        migratedBonus?: number;
+        balance?: number;
+        storage?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "迁移失败");
+      setLegacyToken("");
+      setFulfillStatus({
+        notice: data.duplicated
+          ? `该 lilyco42.top 历史钱包已迁移过，当前统一余额：${data.balance ?? 0} 积分。`
+          : `迁移成功！已从 lilyco42.top 同步 +${(data.migratedPaid ?? 0) + (data.migratedBonus ?? 0)} 积分，当前统一余额：${data.balance ?? 0} 积分。`,
+      });
+      await loadDevKeys();
+    } catch (e) {
+      setFulfillStatus({ error: e instanceof Error ? e.message : "迁移失败" });
+    } finally {
+      setMigratingLegacy(false);
     }
   };
 
@@ -590,6 +627,32 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
               </div>
             </div>
           )}
+
+          <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3.5 text-xs">
+            <div className="font-semibold text-ink-200">
+              从老站 lilyco42.top 一键迁移历史积分（一次性幂等同步）
+            </div>
+            <p className="mt-1 text-ink-400">
+              粘贴你在 lilyco42.top 的订阅链接（<code className="text-ink-300">https://lilyco42.top/sub/...</code> 或 <code className="text-ink-300">sub_...</code>），服务端实时核验余额并一次性迁入统一钱包（不会保存你的订阅链接）。
+            </p>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={legacyToken}
+                onChange={(e) => setLegacyToken(e.target.value)}
+                placeholder="粘贴 lilyco42.top 订阅链接或 sub_ 令牌…"
+                className="min-w-[220px] flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-ink-100 outline-none focus:border-[#E6C875]"
+              />
+              <button
+                type="button"
+                disabled={migratingLegacy || !legacyToken.trim()}
+                onClick={() => void handleMigrateLegacy()}
+                className="inline-flex min-h-9 items-center rounded-lg bg-[#E6C875] px-4 text-xs font-bold text-[#141417] disabled:opacity-50"
+              >
+                {migratingLegacy ? "核验迁移中…" : "一键同步积分"}
+              </button>
+            </div>
+          </div>
 
           {walletInfo && walletInfo.ledger.length > 0 && (
             <div className="mt-4 border-t border-white/10 pt-3">
