@@ -493,12 +493,17 @@ function Rail({
               <div className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1.5 focus-within:bg-white/10">
                 <Search size={13} className="shrink-0 text-ink-400" />
                 <input
+                  type="search"
+                  name="moji-reading-history-filter"
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                   placeholder="筛选阅读记录"
+                  aria-label="筛选阅读记录"
                   className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-100 outline-none placeholder:text-ink-400"
                   spellCheck={false}
                   autoComplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
                 />
                 {filter ? (
                   <button

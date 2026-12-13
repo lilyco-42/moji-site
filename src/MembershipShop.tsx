@@ -637,10 +637,15 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
             </p>
             <div className="mt-2.5 flex flex-wrap gap-2">
               <input
-                type="password"
+                type="text"
+                name="moji-legacy-wallet-token"
                 value={legacyToken}
                 onChange={(e) => setLegacyToken(e.target.value)}
                 placeholder="粘贴 lilyco42.top 订阅链接或 sub_ 令牌…"
+                autoComplete="off"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
                 className="min-w-[220px] flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-ink-100 outline-none focus:border-[#E6C875]"
               />
               <button
