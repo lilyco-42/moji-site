@@ -1,0 +1,86 @@
+{
+  "currency": "points",
+  "pointsPerCny": 10,
+  "topupPacks": [
+    { "id": "pack_100", "cny": 10, "points": 100, "label": "¥10 · 100 积分", "badge": "轻享" },
+    { "id": "pack_200", "cny": 20, "points": 200, "label": "¥20 · 200 积分", "badge": "热门" },
+    { "id": "pack_500", "cny": 50, "points": 500, "label": "¥50 · 500 积分", "badge": "开发者" },
+    { "id": "pack_1000", "cny": 100, "points": 1000, "label": "¥100 · 1,000 积分", "badge": "全站通用" }
+  ],
+  "products": {
+    "moji": {
+      "name": "墨页漫画",
+      "tagline": "纯数字漫画阅读与开发者 API，低门槛独立计费",
+      "skus": [
+        {
+          "skuCode": "moji_go",
+          "tier": "go",
+          "name": "Go",
+          "pointsCost": 99,
+          "durationDays": 30,
+          "summary": "每日 30 部畅读 · 5 条好友免登试读链/天"
+        },
+        {
+          "skuCode": "moji_plus",
+          "tier": "plus",
+          "name": "Plus",
+          "pointsCost": 199,
+          "durationDays": 30,
+          "summary": "每日 100 部畅读 · 20 条推荐链/天 · 开发者 API 500 次/天"
+        },
+        {
+          "skuCode": "moji_pro",
+          "tier": "pro",
+          "name": "Pro",
+          "pointsCost": 499,
+          "durationDays": 30,
+          "summary": "每日 999 部畅读 · 100 条推荐链/天 · 开发者 API 5,000 次/天"
+        }
+      ]
+    },
+    "cutout": {
+      "name": "Cutout 抠图",
+      "tagline": "高清批量抠图与 OpenAPI 独立权益",
+      "skus": [
+        {
+          "skuCode": "cutout_pro",
+          "tier": "pro",
+          "name": "Cutout Pro",
+          "pointsCost": 199,
+          "durationDays": 30,
+          "summary": "高清无损导出 · 批量处理 · OpenAPI 调用额度"
+        }
+      ]
+    },
+    "proxy": {
+      "name": "Lilyco Proxy",
+      "tagline": "独立带宽专线资源，按真实流量成本独立计费",
+      "skus": [
+        {
+          "skuCode": "proxy_go",
+          "tier": "go",
+          "name": "Proxy Go",
+          "pointsCost": 300,
+          "durationDays": 30,
+          "summary": "220 GB 流量 · 300 Mbps 峰值 · 全协议自动适配"
+        },
+        {
+          "skuCode": "proxy_plus",
+          "tier": "plus",
+          "name": "Proxy Plus",
+          "pointsCost": 1000,
+          "durationDays": 30,
+          "summary": "800 GB 流量 · 不限速 · AI 编程与 4K 流媒体主力"
+        },
+        {
+          "skuCode": "proxy_pro",
+          "tier": "pro",
+          "name": "Proxy Pro",
+          "pointsCost": 2000,
+          "durationDays": 30,
+          "summary": "1800 GB 流量 · 不限速 · 多设备并发专线"
+        }
+      ]
+    }
+  }
+}
