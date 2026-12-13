@@ -190,7 +190,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
   if (
-    /^\/api\/(account|lilyco|admin|v1\/manga)\//.test(path) ||
+    /^\/api\/(account|lilyco|admin|v1\/manga|wallet)\//.test(path) ||
     path === "/api/membership/plans" ||
     /^\/api\/membership\/share\/sh_[a-z0-9]{20,40}$/.test(path) ||
     ["/api/health", "/api/social/health"].includes(path)
