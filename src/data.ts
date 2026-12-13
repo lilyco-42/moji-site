@@ -13,6 +13,7 @@ export type Catalog = {
 };
 
 export type ReadableChapter = {
+  quark?: string;
   id: string;
   title: string;
   pageCount:number;

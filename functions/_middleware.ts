@@ -90,6 +90,22 @@ function isCover(path: string) {
     return false;
   }
 }
+// Keep cloud storage off the repeated chapter-open path. Never cache sessions.
+const links = new Map<string,{until:number; url?:string; chapters:string[]}>();
+async function archiveLink(store:R2Bucket, work:string, chapter:string) {
+  let link=links.get(work);
+  if (!link || link.until<=Date.now()) {
+    try {
+      const obj=await store.get("offline/v1/"+work+".json");
+      const data=await obj?.json<{url:string;chapters:string[]}>();
+      const valid = data && /^https:\/\/pan\.quark\.cn\/s\/[a-zA-Z0-9_-]+$/.test(data.url) && Array.isArray(data.chapters);
+      link={until:Date.now()+300000,url:valid?data.url:undefined,chapters:valid?data.chapters:[]};
+      if(links.size>=256) links.clear();
+      links.set(work,link);
+    } catch { return undefined; }
+  }
+  return link.chapters.includes(chapter)?link.url:undefined;
+}
 async function local(ctx: Ctx, id: string, url: URL) {
   const work = url.searchParams.get("work");
   if (!work || !/^[a-zA-Z0-9_-]{1,120}$/.test(work))
@@ -118,8 +134,9 @@ async function local(ctx: Ctx, id: string, url: URL) {
     kind: "read",
     work: "local:" + book.id,
   });
+  const quark = await archiveLink(ctx.env.WISHES, work, chapter.id);
   return Response.json({
-    quota,
+    quota, quark,
     pages: await grant(ctx.env.WISHES, sessionBinding(ctx.request), paths),
   });
 }

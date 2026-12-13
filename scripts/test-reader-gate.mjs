@@ -127,7 +127,12 @@ try {
   assert.equal((await call("/readable.json")).status, 401);
   assert.equal((await call("/search/reader-index.json")).status, 200);
   assert.equal((await read(-1)).status, 404);
+  const links=await runtime.getR2Bucket("WISHES");
+  await links.put("offline/v1/work0.json",JSON.stringify({url:"https://pan.quark.cn/s/demo",chapters:["a"]}));
+  await links.put("offline/v1/work1.json",JSON.stringify({url:"https://pan.quark.cn.example.com/s/fake",chapters:["a"]}));
   const first = await (await read(0)).json();
+  assert.equal(first.quark,"https://pan.quark.cn/s/demo");
+  assert.equal((await (await read(0,"b")).json()).quark,undefined);
   assert.equal(first.quota?.used, 1, JSON.stringify(first));
   assert.equal((await call(first.pages[0])).status, 200);
   assert.equal((await call(first.pages[0], 1)).status, 403);
@@ -139,6 +144,7 @@ try {
   assert.equal((await (await read(0, "b")).json()).quota.used, 1);
   for (let i = 1; i < rules.free - 1; i++)
     assert.equal((await read(i)).status, 200);
+  assert.equal((await (await read(1)).json()).quark,undefined);
   const final = await Promise.all([read(rules.free - 1), read(rules.free)]);
   assert.deepEqual(final.map((r) => r.status).sort(), [200, 429]);
   assert.equal((await read(0)).status, 200);
