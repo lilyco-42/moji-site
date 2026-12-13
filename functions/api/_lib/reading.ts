@@ -1,4 +1,5 @@
 import rules from "../../../shared/reading.json" with { type: "json" };
+import tiers from "../../../shared/membership-tiers.json" with { type: "json" };
 export type Task = keyof typeof rules.labels;
 export type MemberTier = "free" | "go" | "plus" | "pro";
 
@@ -35,7 +36,7 @@ function activeTier(state: Daily, now: number): MemberTier {
 function summary(state: Daily, now: number) {
   const tier = activeTier(state, now);
   const member = tier !== "free";
-  const spec = rules.tiers[tier];
+  const spec = tiers[tier];
   const base = spec.dailyWorks;
   const total = base + state.tasks.length * rules.reward;
   const sharesUsed = state.shares ?? 0;

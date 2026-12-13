@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import rules from "../../../shared/reading.json" with { type: "json" };
+import tiers from "../../../shared/membership-tiers.json" with { type: "json" };
 import { getSocialUser } from "./social-auth";
 import { sameMojiOrigin } from "./same-origin";
 import { Exhausted, ledger } from "./reading";
@@ -131,7 +132,7 @@ export function membershipRoutes() {
       ok: true,
       shopUrl: "https://lilyco42.top/#/shop",
       membershipDays: rules.membershipDays,
-      tiers: Object.values(rules.tiers),
+      tiers: Object.values(tiers),
       developerApi: {
         baseUrl: new URL(c.req.url).origin + "/api/v1/manga",
         openapiUrl: new URL(c.req.url).origin + "/api/v1/manga/openapi.json",
