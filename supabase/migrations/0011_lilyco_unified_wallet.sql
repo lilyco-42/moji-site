@@ -86,4 +86,11 @@ REVOKE ALL ON
   moji_social.lilyco_payment_intents
 FROM PUBLIC;
 
+-- Allow server-side moji_social_app role (via Cloudflare Hyperdrive) to read/write when Supabase auto-enables RLS.
+ALTER TABLE moji_social.lilyco_wallets DISABLE ROW LEVEL SECURITY;
+ALTER TABLE moji_social.lilyco_wallet_ledger DISABLE ROW LEVEL SECURITY;
+ALTER TABLE moji_social.lilyco_entitlements DISABLE ROW LEVEL SECURITY;
+ALTER TABLE moji_social.lilyco_orders DISABLE ROW LEVEL SECURITY;
+ALTER TABLE moji_social.lilyco_payment_intents DISABLE ROW LEVEL SECURITY;
+
 COMMIT;

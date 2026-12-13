@@ -784,6 +784,15 @@ function extractLegacyToken(raw: string): string {
 export function unifiedWalletRoutes() {
   const router = new Hono<{ Bindings: UnifiedWalletEnv }>();
 
+  router.onError((err, c) => {
+    const code =
+      typeof err === "object" && err && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "wallet_error";
+    const msg = err instanceof Error ? err.message : String(err ?? "unknown");
+    return c.json({ error: `钱包操作失败（${code}）`, detail: msg.slice(0, 200) }, 500);
+  });
+
   router.use("*", async (c, next) => {
     const origin = c.req.header("origin");
     if (origin && ALLOWED_WALLET_ORIGINS.has(origin)) {
