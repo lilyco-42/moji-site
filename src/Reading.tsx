@@ -174,7 +174,8 @@ export function LocalReader(props: ComponentProps<typeof Reader>) {
   const { series, chapterId } = props;
   const chapter =
     series.chapters.find((c) => c.id === chapterId) ?? series.chapters[0];
-  const [pages, setPages] = useState<string[] | null>(null);
+  const [access, setAccess] = useState<{key:string; pages:string[];quark?:string} | null>(null);
+  const key=JSON.stringify([series.id,chapter?.id]);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -185,11 +186,11 @@ export function LocalReader(props: ComponentProps<typeof Reader>) {
       work: series.id,
       chapter: chapter.id,
     });
-    request<{ pages: string[] }>("/api/reading/local?" + params, {
+    request<{ pages: string[]; quark?:string }>("/api/reading/local?" + params, {
       method: "POST",
     })
       .then((data) => {
-        if (live) setPages(data.pages);
+        if (live) setAccess({key,pages:data.pages,quark:data.quark});
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -213,14 +214,14 @@ export function LocalReader(props: ComponentProps<typeof Reader>) {
         </button>
       </div>
     );
-  if (!pages)
+  if (access?.key !== key)
     return (
       <p role="status" className="py-20 text-center">
         正在打开章节…
       </p>
     );
   const chapters = series.chapters.map((c) =>
-    c === chapter ? { ...c, pages } : c,
+    c === chapter ? { ...c, pages:access.pages, quark:access.quark } : c,
   );
   return <Reader {...props} series={{ ...series, chapters }} />;
 }

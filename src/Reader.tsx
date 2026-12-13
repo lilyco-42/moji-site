@@ -261,7 +261,7 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
             </div>
           )}
           {chapter.translation && <div className="mt-1">翻译：{chapter.translation}</div>}
-          <Offline series={series} chapter={chapter}/>
+          <Offline key={series.id+"/"+chapter.id} series={series} chapter={chapter}/>
         </div>
 
         <div className="mt-6 flex items-center justify-between gap-3 pb-10">
