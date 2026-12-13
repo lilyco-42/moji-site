@@ -4,7 +4,7 @@ import rules from "../../../shared/reading.json" with { type: "json" };
 import tiers from "../../../shared/membership-tiers.json" with { type: "json" };
 import { getSocialUser } from "./social-auth";
 import { sameMojiOrigin } from "./same-origin";
-import { Exhausted, ledger } from "./reading";
+import { Exhausted, isPaidTier, ledger } from "./reading";
 import { grant } from "./page-grant";
 
 type Env = {
@@ -13,6 +13,7 @@ type Env = {
   BOOKS: R2Bucket;
   ASSETS: Fetcher;
   MOJI_MODERATION_ENABLED?: string;
+  LILYCO_RECEIPT_SECRET?: string;
 };
 
 type ShareRecord = {
@@ -58,6 +59,84 @@ function randomHex(bytes: number): string {
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function fromBase64Url(input: string): Uint8Array | null {
+  try {
+    const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+type VerifiedReceipt = {
+  order_id: string;
+  sku: string;
+  product: string;
+  tier: "go" | "plus" | "pro";
+  duration_days: number;
+  expires_at: number;
+};
+
+async function verifySignedReceipt(receipt: string, secret: string): Promise<VerifiedReceipt | null> {
+  const parts = receipt.trim().split(".");
+  if (parts.length !== 2) return null;
+  const [encodedPayload, encodedSig] = parts;
+  if (!encodedPayload || !encodedSig || encodedPayload.length > 2048 || encodedSig.length > 128) {
+    return null;
+  }
+  const sigBytes = fromBase64Url(encodedSig);
+  if (!sigBytes || sigBytes.length !== 32) return null;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const ok = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    sigBytes as BufferSource,
+    new TextEncoder().encode(encodedPayload),
+  );
+  if (!ok) return null;
+
+  const payloadBytes = fromBase64Url(encodedPayload);
+  if (!payloadBytes) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(payloadBytes)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const orderId = typeof parsed.order_id === "string" ? parsed.order_id : "";
+  const sku = typeof parsed.sku === "string" ? parsed.sku : "";
+  const product = typeof parsed.product === "string" ? parsed.product : "";
+  const tier = parsed.tier;
+  const durationDays = Number(parsed.duration_days);
+  const expiresAt = Number(parsed.expires_at);
+  if (
+    !/^ECO-[a-f0-9]{32}$/.test(orderId) ||
+    product !== "moji" ||
+    !isPaidTier(tier) ||
+    !(durationDays > 0 && durationDays <= 365) ||
+    !(expiresAt > Math.floor(Date.now() / 1000))
+  ) {
+    return null;
+  }
+  return {
+    order_id: orderId,
+    sku,
+    product,
+    tier,
+    duration_days: durationDays,
+    expires_at: expiresAt,
+  };
 }
 
 export async function resolveSharePreview(
@@ -130,7 +209,9 @@ export function membershipRoutes() {
   app.get("/plans", (c) => {
     return c.json({
       ok: true,
-      shopUrl: "https://lilyco42.top/#/shop",
+      shopUrl: "https://lilyco42.top/#/shop?tab=ecosystem",
+      accountUrl: "https://account.lilyco42.top",
+      pointsPerCny: 10,
       membershipDays: rules.membershipDays,
       tiers: Object.values(tiers),
       developerApi: {
@@ -140,6 +221,58 @@ export function membershipRoutes() {
       },
     });
   });
+
+  app.post(
+    "/fulfill",
+    bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "凭证过大" }, 413) }),
+    async (c) => {
+      const user = await getSocialUser(c);
+      if (!user) return c.json({ error: "请先登录墨页账号再激活会员凭证" }, 401);
+      const secret = c.env.LILYCO_RECEIPT_SECRET?.trim();
+      if (!secret || secret.length < 16) {
+        return c.json({ error: "站点尚未配置 LILYCO_RECEIPT_SECRET，请联系管理员" }, 503);
+      }
+      const body = (await c.req.json().catch(() => null)) as { receipt?: unknown } | null;
+      const receipt = typeof body?.receipt === "string" ? body.receipt.trim() : "";
+      if (!receipt) return c.json({ error: "请提供兑换凭证" }, 400);
+
+      const verified = await verifySignedReceipt(receipt, secret);
+      if (!verified) return c.json({ error: "兑换凭证无效、已过期或签名校验失败" }, 400);
+
+      const orderKey = "order/v1/" + verified.order_id;
+      const existing = await c.env.WISHES.get(orderKey);
+      if (existing) {
+        const prev = await existing.json<{ userId?: string; tier?: string }>().catch(() => null);
+        if (prev?.userId === user.id) {
+          const quota = await ledger(c.env.WISHES, user.id, { kind: "status" });
+          return c.json({ ok: true, alreadyFulfilled: true, tier: verified.tier, quota });
+        }
+        return c.json({ error: "该兑换凭证已被其他账号核销" }, 409);
+      }
+
+      const claimed = await c.env.WISHES.put(
+        orderKey,
+        JSON.stringify({
+          orderId: verified.order_id,
+          userId: user.id,
+          sku: verified.sku,
+          tier: verified.tier,
+          fulfilledAt: Date.now(),
+        }),
+        { onlyIf: { etagDoesNotMatch: "*" } },
+      );
+      if (!claimed) {
+        return c.json({ error: "该兑换凭证正在处理或已核销，请勿重复提交" }, 409);
+      }
+
+      const quota = await ledger(c.env.WISHES, user.id, {
+        kind: "membership",
+        active: true,
+        tier: verified.tier,
+      });
+      return c.json({ ok: true, alreadyFulfilled: false, tier: verified.tier, quota });
+    },
+  );
 
   app.get("/share/:token", async (c) => {
     const token = c.req.param("token");
