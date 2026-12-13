@@ -23,6 +23,7 @@ import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTE
 import "./style.css";
 
 import { AccountView, WorkSocial } from "./Social";
+import { QuotaBanner } from "./QuotaBanner";
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
 const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
 const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
@@ -313,6 +314,8 @@ function LibraryApp({account}:{account:ReturnType<typeof useSocialAccount>}) {
           <div className="flex items-center gap-2 text-sm font-medium">
             <BookOpen size={16} /> 墨页</div><a className="ml-auto inline-flex min-h-11 items-center text-sm underline" href="#/account">额度与签到</a>
         </header>
+
+        <QuotaBanner />
 
         <main className="min-h-0 flex-1 overflow-y-auto">
           <Suspense fallback={<div className="px-4 py-6 text-sm text-ink-400" role="status">正在加载页面…</div>}>

@@ -3,6 +3,7 @@ import { openSocialPostgres } from "./api/_lib/social-postgres";
 import { safeManwaCover } from "./api/_lib/catalog-cover";
 import { ledger, Exhausted } from "./api/_lib/reading";
 import { sessionBinding, grant, validGrant } from "./api/_lib/page-grant";
+import { recordSampledHit } from "./api/_lib/site-quota";
 import rules from "../shared/reading.json" with { type: "json" };
 
 type Env = {
@@ -189,9 +190,13 @@ async function reader(ctx: Ctx, user: string, url: URL) {
 export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
+  if (path !== "/api/status/quota" && path.startsWith("/api/")) {
+    recordSampledHit(ctx.env.WISHES, ctx);
+  }
   if (
     /^\/api\/(account|lilyco|admin|v1\/manga|wallet)\//.test(path) ||
     path === "/api/membership/plans" ||
+    path === "/api/status/quota" ||
     /^\/api\/membership\/share\/sh_[a-z0-9]{20,40}$/.test(path) ||
     ["/api/health", "/api/social/health"].includes(path)
   )

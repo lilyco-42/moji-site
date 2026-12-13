@@ -14,6 +14,7 @@ import { createAdminRoutes } from "./_lib/social-admin";
 import { recommendationRoutes } from "./_lib/recommendations";
 import { developerMangaApiRoutes, membershipRoutes } from "./_lib/membership";
 import { unifiedWalletRoutes } from "./_lib/unified-wallet";
+import { readSiteQuota } from "./_lib/site-quota";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
@@ -65,6 +66,9 @@ type Bindings = {
   AFDIAN_TOKEN?: string;
   AFDIAN_CREATOR_SLUG?: string;
   AFDIAN_PLAN_URL?: string;
+  CLOUDFLARE_ANALYTICS_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CF_DAILY_QUOTA_LIMIT?: string;
 };
 // 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
 // Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
@@ -2529,6 +2533,25 @@ app.get("/social/health", async c => {
     await c.env.DB.prepare("SELECT 1").first();
     return c.json({ok:true,backend:(c.env.MOJI_SOCIAL_HYPERDRIVE || c.env.MOJI_SOCIAL_DATABASE_URL)?"postgres":"d1"});
   } catch { return c.json({ok:false,error:"社区数据库暂不可用"},503); }
+});
+app.get("/status/quota", async (c) => {
+  const cacheKey = new Request("https://moji.lilyco42.top/api/status/quota");
+  const cached = await caches.default.match(cacheKey).catch(() => undefined);
+  if (cached) return cached;
+  const snapshot = await readSiteQuota(c.env);
+  const res = new Response(JSON.stringify({ ok: true, ...snapshot }), {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=60, s-maxage=60",
+      "Access-Control-Allow-Origin": "*",
+    },
+  });
+  try {
+    c.executionCtx.waitUntil(caches.default.put(cacheKey, res.clone()));
+  } catch {
+    // ignore outside worker executionCtx
+  }
+  return res;
 });
 app.route("/lilyco", createLilycoIssuer());
 app.route("/account", createAuthRoutes());

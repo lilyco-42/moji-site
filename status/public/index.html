@@ -4,9 +4,14 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#1a302d;font:16px/1.7 system-ui,sans-serif}
 main{max-width:720px;margin:auto;padding:clamp(22px,6vw,64px) 20px}
-nav,li,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+nav,li,footer,.qhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 nav{font-weight:750;letter-spacing:.04em}a{color:#176452;text-underline-offset:4px}
 header{margin:46px 0 24px}small,time{color:#516963;font-size:14px}h1{font-size:clamp(26px,5vw,38px);line-height:1.35;margin:10px 0}
+.quota-card{background:white;border:1px solid #dfe6de;padding:18px 20px;border-radius:18px;margin-bottom:14px}
+.qbar{height:8px;border-radius:999px;background:#e8ece8;overflow:hidden;margin:10px 0 6px}
+.qfill{height:100%;width:0%;border-radius:999px;background:#127258;transition:width .4s ease}
+.qfill.warn{background:#c57b16}.qfill.crit{background:#b8382c}
+.qnum{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;font-weight:700}
 ul{background:white;border:1px solid #dfe6de;padding:0 20px;border-radius:18px;margin-bottom:10px}
 li{padding:18px 0;border-bottom:1px solid #e8ece8}li:last-child{border:0}b{font-size:14px;font-weight:600;color:#596763}
 b:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;margin-right:8px}
@@ -16,6 +21,11 @@ button:disabled{opacity:.6}p{color:#405850;margin:0}h2{margin:32px 0 8px;font-si
 </style><script src="/status.js" defer></script></head>
 <body><main><nav>◩　Lilyco <a href="https://moji.lilyco42.top/">返回墨页 ↗</a></nav>
 <header aria-live="polite"><small>墨页漫画　/　服务状态</small><h1>正在检查服务</h1><p id="note">暂未取得检测结果，请稍候。</p></header>
+<section class="quota-card" aria-label="今日访问与公益配额">
+  <div class="qhead"><strong>今日访问与公益免费额度</strong><span id="qnum" class="qnum">统计中…</span></div>
+  <div class="qbar"><div id="qfill" class="qfill"></div></div>
+  <small id="qmeta">免费无广公益站 · 每日配额于北京时间 08:00（UTC 00:00）自动重置。</small>
+</section>
 <ul><li>网站首页<b id="home">待检测</b></li><li>热门目录<b id="catalog">待检测</b></li>
 <li>目录封面样图<b id="cover">待检测</b></li><li>站内漫画图片<b id="media">待检测</b></li><li>统一账号服务<b id="auth">待检测</b></li></ul>
 <small>按访问触发检测，结果缓存 3 分钟。抽查一张目录封面和一张站内页图，未覆盖外部图源和所有章节。账号检测不涉及个人登录。</small>

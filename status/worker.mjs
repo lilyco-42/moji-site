@@ -14,11 +14,31 @@ async function probe([id,url,validate],timeout) {
     const r=await fetch(url,{redirect:"manual",signal:AbortSignal.timeout(timeout)});
     if(r.status!==200) {
       const text=await r.text();
-      return {id,state:/error code:\s*1027/i.test(text)?"quota":r.status===429?"limited":"failed",http:r.status};
+      return {id,state:/error code:\s*1027|Error\s*1046/i.test(text)?"quota":r.status===429?"limited":"failed",http:r.status};
     }
     return {id,state:await validate(r)?"ok":"invalid",http:r.status};
   } catch {return {id,state:"unknown"}}
 }
+
+async function fetchQuota(timeout) {
+  try {
+    const r=await fetch(site+"/api/status/quota",{redirect:"manual",signal:AbortSignal.timeout(timeout)});
+    if(r.status===200) {
+      const q=await r.json();
+      if(q && typeof q.used==="number" && typeof q.limit==="number") return q;
+    }
+    if(r.status===429) {
+      const text=await r.text();
+      if(/error code:\s*1027|Error\s*1046/i.test(text)) {
+        return {used:100000,limit:100000,pct:100,level:"exhausted",source:"cloudflare"};
+      }
+    }
+  } catch {
+    // ignore optional quota fetch failure
+  }
+  return null;
+}
+
 let running;
 export default {
   async fetch(request,env,ctx) {
@@ -27,10 +47,17 @@ export default {
     const key=new Request(url.origin+"/api/status");
     const cached=await caches.default.match(key);
     if(cached) return cached;
-    running??=Promise.all(checks.map(check=>probe(check,env.TIMEOUT_MS)))
-      .then(services=>({checkedAt:new Date().toISOString(),services}))
+    running??=Promise.all([
+      Promise.all(checks.map(check=>probe(check,env.TIMEOUT_MS))),
+      fetchQuota(env.TIMEOUT_MS),
+    ])
+      .then(([services,quota])=>{
+        const exhausted=services.some(s=>s.state==="quota");
+        const resolvedQuota=quota ?? (exhausted ? {used:100000,limit:100000,pct:100,level:"exhausted",source:"cloudflare"} : null);
+        return {checkedAt:new Date().toISOString(),services,quota:resolvedQuota};
+      })
       .finally(()=>{running=undefined});
-    const response=Response.json(await running,{headers:{"Cache-Control":"public, max-age="+env.CACHE_SECONDS}});
+    const response=Response.json(await running,{headers:{"Cache-Control":"public, max-age="+env.CACHE_SECONDS,"Access-Control-Allow-Origin":"*"}});
     ctx.waitUntil(caches.default.put(key,response.clone()));
     return response;
   }
