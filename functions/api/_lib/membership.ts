@@ -39,7 +39,7 @@ type UserDevKeyMeta = {
   createdAt: number;
 };
 
-type WalletLedgerEntry = {
+export type WalletLedgerEntry = {
   id: string;
   delta: number;
   kind: "redeem" | "credit" | "adjust";
@@ -351,14 +351,15 @@ export function membershipRoutes() {
           const order: WalletOrderEntry = { orderId, tier, pointsCost, createdAt: now };
           wallet.paidPoints -= pointsCost;
           wallet.orders = [order, ...wallet.orders].slice(0, 50);
-          wallet.ledger = [
-            {
+          const entry: WalletLedgerEntry = {
               id: orderId,
               delta: -pointsCost,
               kind: "redeem",
               note: `兑换墨页 ${spec.name} 会员（${rules.membershipDays} 天）`,
               createdAt: now,
-            },
+            };
+          wallet.ledger = [
+            entry,
             ...wallet.ledger,
           ].slice(0, 80);
           if (idem) wallet.idempotencyKeys[idem] = orderId;

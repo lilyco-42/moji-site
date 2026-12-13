@@ -1,5 +1,5 @@
 import {isPaidTier, ledger} from "./reading";
-import {mutateServerlessWallet} from "./membership";
+import {mutateServerlessWallet, type WalletLedgerEntry} from "./membership";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { readLoginDevice } from "./login-device";
@@ -60,7 +60,8 @@ export function createAdminRoutes() {
       const next=w.paidPoints+delta;
       if(next<0)throw new Error("negative_balance");
       w.paidPoints=next;
-      w.ledger=[{id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust",note,createdAt:Date.now()},...w.ledger].slice(0,80);
+      const entry: WalletLedgerEntry = {id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust",note,createdAt:Date.now()};
+      w.ledger=[entry,...w.ledger].slice(0,80);
       return {changed:true,result:next};
     }).catch(()=>null);
     if(paidPoints===null)return c.json({error:"余额不能为负"},400);
