@@ -101,6 +101,35 @@ const CARD_TIER_MAP: Record<"go" | "plus" | "pro", PassCardTier> = {
 
 const WITCH_SHUTTER_COLORS = ["#171923", "#283c5f", "#c45c66", "#D4AF37"];
 
+const WALLET_BACKUP_BASE =
+  (import.meta.env.VITE_WALLET_BACKUP_BASE as string | undefined)?.replace(/\/+$/, "") ||
+  "https://dev.lain42.top/api/wallet";
+
+/**
+ * Primary: same-origin Cloudflare Pages `/api/wallet/*`.
+ * Failover: self-hosted Huawei Cloud Worker (`https://dev.lain42.top/api/wallet/*`)
+ * automatically triggered on Cloudflare 429 (Error 1046) or 5xx.
+ */
+async function walletFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const primary = await fetch(`/api/wallet${path}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+    ...init,
+  }).catch(() => null);
+  if (primary && primary.status !== 429 && primary.status < 500) {
+    return primary;
+  }
+  const backup = await fetch(`${WALLET_BACKUP_BASE}${path}`, {
+    credentials: "include",
+    cache: "no-store",
+    ...init,
+  }).catch(() => null);
+  if (backup && backup.status !== 404) {
+    return backup;
+  }
+  return primary ?? new Response(JSON.stringify({ error: "钱包服务暂不可用" }), { status: 503 });
+}
+
 export function MembershipShop({
   signedIn,
   embedded = false,
@@ -148,7 +177,7 @@ export function MembershipShop({
     try {
       const [keyRes, walletRes] = await Promise.all([
         fetch("/api/membership/dev-keys", { credentials: "same-origin", cache: "no-store" }),
-        fetch("/api/wallet/me", { credentials: "same-origin", cache: "no-store" }),
+        walletFetch("/me"),
       ]);
       if (keyRes.ok) setDevStatus((await keyRes.json()) as DevKeyStatus);
       if (walletRes.ok) setWalletInfo((await walletRes.json()) as UnifiedWalletResponse);
@@ -164,7 +193,7 @@ export function MembershipShop({
         if (d?.ok) setPlans(d);
       })
       .catch(() => {});
-    void fetch("/api/wallet/catalog", { cache: "no-store" })
+    void walletFetch("/catalog")
       .then((r) => (r.ok ? (r.json() as Promise<{ topupPacks?: TopupPack[] }>) : null))
       .then((d) => {
         if (Array.isArray(d?.topupPacks)) setTopupPacks(d.topupPacks);
@@ -203,9 +232,8 @@ export function MembershipShop({
     setRedeemingTier(tier.id);
     setToast({});
     try {
-      const res = await fetch("/api/wallet/redeem", {
+      const res = await walletFetch("/redeem", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           productCode: "moji",
@@ -249,9 +277,8 @@ export function MembershipShop({
     setToast({});
     const fallbackPack = packs.find((p) => p.id === packId) ?? packs[0];
     try {
-      const res = await fetch("/api/wallet/topup/afdian", {
+      const res = await walletFetch("/topup/afdian", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ packId }),
       });
@@ -282,9 +309,8 @@ export function MembershipShop({
     setTopupBusy(true);
     setToast({});
     try {
-      const res = await fetch("/api/wallet/topup/afdian/check", {
+      const res = await walletFetch("/topup/afdian/check", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ intentId: topupIntent.intentId }),
       });
@@ -317,9 +343,8 @@ export function MembershipShop({
     setMigratingLegacy(true);
     setToast({});
     try {
-      const res = await fetch("/api/wallet/migrate-legacy", {
+      const res = await walletFetch("/migrate-legacy", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ legacyToken: legacyToken.trim() }),
       });
