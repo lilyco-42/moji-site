@@ -190,12 +190,23 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
   if (
-    /^\/api\/(account|lilyco|admin)\//.test(path) ||
+    /^\/api\/(account|lilyco|admin|v1\/manga)\//.test(path) ||
+    path === "/api/membership/plans" ||
+    /^\/api\/membership\/share\/sh_[a-z0-9]{20,40}$/.test(path) ||
     ["/api/health", "/api/social/health"].includes(path)
   )
     return ctx.next();
   if (path.startsWith("/search/reader/") || path === "/readable.json")
     return fail(401, rules.ui.signin);
+  if (path.startsWith("/pages/")) {
+    const shareToken = url.searchParams.get("share");
+    if (shareToken && /^sh_[a-z0-9]{20,40}$/.test(shareToken)) {
+      if (await validGrant(ctx.env.WISHES, "share:" + shareToken, url)) {
+        return media(ctx, path);
+      }
+      return fail(403, "试读链接已失效，请重新打开");
+    }
+  }
   const session = sessionBinding(ctx.request);
   if (!session) return fail(401, rules.ui.signin);
   try {

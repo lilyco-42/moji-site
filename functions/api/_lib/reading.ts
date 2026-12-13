@@ -1,49 +1,89 @@
 import rules from "../../../shared/reading.json" with { type: "json" };
 export type Task = keyof typeof rules.labels;
+export type MemberTier = "free" | "go" | "plus" | "pro";
+
+export function isPaidTier(value: unknown): value is Exclude<MemberTier, "free"> {
+  return value === "go" || value === "plus" || value === "pro";
+}
+
 type Daily = {
   day: string;
   works: string[];
   tasks: Task[];
   memberUntil: number;
+  tier?: Exclude<MemberTier, "free">;
+  shares?: number;
+  apiCalls?: number;
 };
+
 type Change =
   | { kind: "read" | "check"; work: string }
   | { kind: "reward"; task: Task }
-  | { kind: "membership"; active: boolean }
+  | { kind: "membership"; active: boolean; tier?: Exclude<MemberTier, "free"> }
+  | { kind: "share" }
+  | { kind: "api_call" }
   | { kind: "status" };
+
 export const dayOf = (now: number) =>
   new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+
+function activeTier(state: Daily, now: number): MemberTier {
+  if (state.memberUntil <= now) return "free";
+  return isPaidTier(state.tier) ? state.tier : "go";
+}
+
 function summary(state: Daily, now: number) {
-  const member = state.memberUntil > now;
-  const base = member ? rules.member : rules.free;
+  const tier = activeTier(state, now);
+  const member = tier !== "free";
+  const spec = rules.tiers[tier];
+  const base = spec.dailyWorks;
   const total = base + state.tasks.length * rules.reward;
+  const sharesUsed = state.shares ?? 0;
+  const apiUsed = state.apiCalls ?? 0;
   return {
     day: state.day,
+    tier,
     member,
     memberUntil: state.memberUntil,
     base,
     total,
     used: state.works.length,
     remaining: Math.max(0, total - state.works.length),
+    sharesUsed,
+    sharesLimit: spec.dailyShares,
+    sharesRemaining: Math.max(0, spec.dailyShares - sharesUsed),
+    apiUsed,
+    apiLimit: spec.dailyApiCalls,
+    apiRemaining: Math.max(0, spec.dailyApiCalls - apiUsed),
     tasks: state.tasks,
   };
 }
+
 export class Exhausted extends Error {}
+
 export function transition(old: Daily | null, change: Change, now: number) {
   const day = dayOf(now);
   const state: Daily =
     old?.day === day
       ? structuredClone(old)
-      : { day, works: [], tasks: [], memberUntil: old?.memberUntil ?? 0 };
+      : {
+          day,
+          works: [],
+          tasks: [],
+          memberUntil: old?.memberUntil ?? 0,
+          tier: old?.tier,
+          shares: 0,
+          apiCalls: 0,
+        };
   let changed = false;
-  if (
-    change.kind === "membership" &&
-    change.active !== state.memberUntil > now
-  ) {
-    state.memberUntil = change.active
-      ? now + rules.membershipDays * 86400000
-      : 0;
-    changed = true;
+  if (change.kind === "membership") {
+    const targetTier = change.active ? (change.tier ?? "go") : undefined;
+    const currentlyActive = state.memberUntil > now;
+    if (change.active !== currentlyActive || (change.active && state.tier !== targetTier)) {
+      state.memberUntil = change.active ? now + rules.membershipDays * 86400000 : 0;
+      state.tier = targetTier;
+      changed = true;
+    }
   }
   if (
     (change.kind === "read" || change.kind === "check") &&
@@ -55,12 +95,25 @@ export function transition(old: Daily | null, change: Change, now: number) {
       changed = true;
     }
   }
+  if (change.kind === "share") {
+    const s = summary(state, now);
+    if (!s.sharesRemaining) throw new Exhausted();
+    state.shares = (state.shares ?? 0) + 1;
+    changed = true;
+  }
+  if (change.kind === "api_call") {
+    const s = summary(state, now);
+    if (!s.apiRemaining) throw new Exhausted();
+    state.apiCalls = (state.apiCalls ?? 0) + 1;
+    changed = true;
+  }
   if (change.kind === "reward" && !state.tasks.includes(change.task)) {
     state.tasks.push(change.task);
     changed = true;
   }
   return { state, changed, quota: summary(state, now) };
 }
+
 // One object per reader. Conditional writes serialize devices without a global hot key.
 export async function ledger(bucket: R2Bucket, user: string, change: Change) {
   const key = "reader/v1/" + encodeURIComponent(user);
@@ -77,6 +130,7 @@ export async function ledger(bucket: R2Bucket, user: string, change: Change) {
   }
   throw new Error("reader_conflict");
 }
+
 export function post(kind: unknown, body: string, score: unknown) {
   if (kind !== "recommend" && kind !== "review" && kind !== "rating")
     return null;

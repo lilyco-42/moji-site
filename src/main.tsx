@@ -4,7 +4,7 @@ import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo,
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, X } from "lucide-react";
+import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Crown, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, Share2, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdFind, mdLangLabel, rememberEntries, searchWithFallbackDetail, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { loadResume } from "./Reader";
@@ -30,12 +30,16 @@ const AdminUsers=lazy(()=>import("./AdminUsers").then(x=>({default:x.AdminUsers}
 const Recommendations=lazy(()=>import("./Recommendations").then(x=>({default:x.Recommendations})));
 const RelatedWorks=lazy(()=>import("./RelatedWorks").then(x=>({default:x.RelatedWorks})));
 const HotRank=lazy(()=>import("./HotRank").then(x=>({default:x.HotRank})));
+const MembershipShop=lazy(()=>import("./MembershipShop").then(x=>({default:x.MembershipShop})));
+const SharePreview=lazy(()=>import("./SharePreview").then(x=>({default:x.SharePreview})));
 
 const SUGGESTIONS = ["one piece", "进击的巨人", "berserk", "葬送的芙莉莲", "chainsaw man", "jojo"];
 
 type Route =
   | { view: "home" }
   | { view: "account" }
+  | { view: "membership" }
+  | { view: "share"; token: string }
   | { view: "rank" }
   | { view: "admin" }
   | { view: "recommend" }
@@ -50,6 +54,8 @@ type Route =
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#[/]?/, String()).split("/").filter(Boolean);
   if (parts[0] === "account") return { view: "account" };
+  if (parts[0] === "membership" || parts[0] === "shop") return { view: "membership" };
+  if (parts[0] === "share" && parts[1]) return { view: "share", token: decodeURIComponent(parts[1]) };
   if (parts[0] === "rank") return { view: "rank" };
   if (parts[0] === "admin") return { view: "admin" };
   if (parts[0] === "recommend") return { view: "recommend" };
@@ -77,11 +83,43 @@ const emptyReadable: Readable = {generated_at:"", pages:0, series:[]};
 
 export function App() {
   const account = useSocialAccount();
+  const [guestRoute, setGuestRoute] = useState<Route>(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onHash = () => setGuestRoute(parseRoute(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  if (guestRoute.view === "share") {
+    return (
+      <Suspense fallback={<p role="status" className="pt-24 text-center">正在打开推荐试读…</p>}>
+        <SharePreview
+          token={guestRoute.token}
+          onHome={() => navigate("/")}
+          onOpenSeries={(workId) => navigate(`/series/${encodeURIComponent(workId)}`)}
+        />
+      </Suspense>
+    );
+  }
   if (account.loading) return <p role="status" className="pt-24 text-center">正在检查登录状态…</p>;
-  if (!account.user) return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
-    <div className="flex items-center gap-2 px-4 pt-12 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
-    <AccountView account={account}/>
-  </main>;
+  if (!account.user) {
+    if (guestRoute.view === "membership") {
+      return (
+        <Suspense fallback={<p role="status" className="pt-24 text-center">正在加载会员中心…</p>}>
+          <MembershipShop signedIn={false} />
+        </Suspense>
+      );
+    }
+    return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
+      <div className="flex items-center justify-between px-4 pt-12">
+        <div className="flex items-center gap-2 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
+        <a href="#/membership" className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-3 py-1 text-xs font-semibold text-[#E6C875] no-underline">
+          <Crown size={13} /> Go / Plus / Pro 会员
+        </a>
+      </div>
+      <AccountView account={account}/>
+    </main>;
+  }
   return <LibraryApp key={account.user.id} account={account}/>;
 }
 
@@ -280,7 +318,7 @@ function LibraryApp({account}:{account:ReturnType<typeof useSocialAccount>}) {
 
         <main className="min-h-0 flex-1 overflow-y-auto">
           <Suspense fallback={<div className="px-4 py-6 text-sm text-ink-400" role="status">正在加载页面…</div>}>
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "account" ? <AccountView account={account} /> : route.view === "membership" ? <MembershipShop signedIn={!!account.user} /> : route.view === "share" ? <SharePreview token={route.token} onHome={() => navigate("/")} onOpenSeries={onPick} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}
@@ -434,6 +472,7 @@ function Rail({
           <a href="#/recommend" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Sparkles size={15} aria-hidden="true" />为你推荐</a>
           <a href="#/rank" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
           <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏与签到</a>
+          <a href="#/membership" className="mt-1 flex w-full items-center gap-2 rounded-xl border border-[#D4AF37]/25 bg-[#D4AF37]/10 px-3 py-2 text-sm font-medium text-[#E6C875] transition hover:bg-[#D4AF37]/15"><Crown size={15} aria-hidden="true" />会员与 API</a>
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -1098,6 +1137,26 @@ function SeriesView({
         return atEnd ? null : { chapter, page: saved.page };
       })()
     : null;
+  const [shareState, setShareState] = useState<{ busy?: boolean; text?: string; error?: string }>({});
+  const handleMemberShare = async () => {
+    setShareState({ busy: true });
+    try {
+      const res = await fetch("/api/membership/share", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workId: id, title, cover: cover ?? undefined }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; copyText?: string; shareUrl?: string; error?: string } | null;
+      if (!res.ok || !data?.ok || !data.copyText) {
+        throw new Error(data?.error || "生成推荐链接失败");
+      }
+      await navigator.clipboard.writeText(data.copyText).catch(() => {});
+      setShareState({ text: `已复制会员推荐文案（好友免注册可试读第 1 章）：${data.shareUrl}` });
+    } catch (e) {
+      setShareState({ error: e instanceof Error ? e.message : "生成失败" });
+    }
+  };
   const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pageCount, 0) ?? 0;
 
   if (!entry && !series && !record) {
@@ -1152,6 +1211,28 @@ function SeriesView({
                 </button>
               )}
             </div>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={shareState.busy}
+              onClick={() => void handleMemberShare()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/35 bg-[#D4AF37]/10 px-3.5 py-1.5 text-xs font-medium text-[#E6C875] transition hover:bg-[#D4AF37]/20 disabled:opacity-50"
+            >
+              <Share2 size={13} />
+              {shareState.busy ? "生成中…" : "会员推荐给好友（免注册读第 1 章）"}
+            </button>
+          </div>
+          {shareState.text && (
+            <p className="mt-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300" role="status">
+              {shareState.text}
+            </p>
+          )}
+          {shareState.error && (
+            <p className="mt-2 text-xs text-amber-300" role="alert">
+              {shareState.error}{" "}
+              <a href="#/membership" className="underline">去查看 Go / Plus / Pro 会员</a>
+            </p>
           )}
           {!series && md && (
             <div className="mt-4 flex flex-wrap items-center gap-2">
