@@ -1,0 +1,42 @@
+{
+  "free": {
+    "id": "free",
+    "name": "Free",
+    "badge": "基础读者",
+    "priceCny": 0,
+    "dailyWorks": 10,
+    "dailyShares": 0,
+    "dailyApiCalls": 0,
+    "description": "免费注册即可每日阅读 10 部漫画，签到/发帖可额外增加额度。"
+  },
+  "go": {
+    "id": "go",
+    "name": "Go",
+    "badge": "轻享阅读",
+    "priceCny": 9.9,
+    "dailyWorks": 30,
+    "dailyShares": 5,
+    "dailyApiCalls": 0,
+    "description": "每日 30 部漫画畅读，支持生成跨平台推荐链接（好友免注册试读第 1 章）。"
+  },
+  "plus": {
+    "id": "plus",
+    "name": "Plus",
+    "badge": "深度漫迷",
+    "priceCny": 19.9,
+    "dailyWorks": 100,
+    "dailyShares": 20,
+    "dailyApiCalls": 500,
+    "description": "每日 100 部深度畅读 + 20 条推荐外链 + 开发者 API 500 次/天。"
+  },
+  "pro": {
+    "id": "pro",
+    "name": "Pro",
+    "badge": "极客 & 开发者",
+    "priceCny": 49.9,
+    "dailyWorks": 999,
+    "dailyShares": 100,
+    "dailyApiCalls": 5000,
+    "description": "近乎无限畅读（999 部/天）+ 100 条推荐外链 + 开发者全量漫画 API 5,000 次/天。"
+  }
+}

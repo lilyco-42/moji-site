@@ -12,6 +12,7 @@ import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
 import { createAdminRoutes } from "./_lib/social-admin";
 import { recommendationRoutes } from "./_lib/recommendations";
+import { developerMangaApiRoutes, membershipRoutes } from "./_lib/membership";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
@@ -2510,6 +2511,9 @@ app.use("/account/*", communityDb);
 app.use("/social/*", communityDb);
 app.use("/recommendations/*", communityDb);
 app.route("/recommendations", recommendationRoutes());
+app.use("/membership/*", communityDb);
+app.route("/membership", membershipRoutes());
+app.route("/v1/manga", developerMangaApiRoutes());
 app.use("/admin/*", communityDb);
 app.route("/admin", createAdminRoutes());
 app.get("/social/health", async c => {

@@ -1,0 +1,400 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  Code2,
+  Copy,
+  Crown,
+  KeyRound,
+  RefreshCw,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+
+type TierSpec = {
+  id: "free" | "go" | "plus" | "pro";
+  name: string;
+  badge: string;
+  priceCny: number;
+  dailyWorks: number;
+  dailyShares: number;
+  dailyApiCalls: number;
+  description: string;
+};
+
+type PlansResponse = {
+  ok: boolean;
+  shopUrl: string;
+  membershipDays: number;
+  tiers: TierSpec[];
+  developerApi: {
+    baseUrl: string;
+    openapiUrl: string;
+    authHeader: string;
+  };
+};
+
+type DevKeyStatus = {
+  ok: boolean;
+  tier: string;
+  apiUsed: number;
+  apiLimit: number;
+  apiRemaining: number;
+  key: { prefix: string; createdAt: number } | null;
+};
+
+const TIER_STYLES: Record<TierSpec["id"], { shell: string; badge: string; accent: string }> = {
+  free: {
+    shell: "border-white/10 bg-ink-850/70",
+    badge: "border-white/15 bg-white/5 text-ink-300",
+    accent: "text-ink-200",
+  },
+  go: {
+    shell: "border-slate-300/25 bg-gradient-to-br from-[#1d2028] via-[#15171e] to-[#111319]",
+    badge: "border-slate-300/30 bg-slate-300/10 text-slate-200",
+    accent: "text-slate-100",
+  },
+  plus: {
+    shell: "border-[#D4AF37]/35 bg-gradient-to-br from-[#1b1812] via-[#12110e] to-[#1d1911]",
+    badge: "border-[#D4AF37]/40 bg-[#D4AF37]/15 text-[#E6C875]",
+    accent: "text-[#E6C875]",
+  },
+  pro: {
+    shell:
+      "border-[#E6C875]/55 bg-gradient-to-br from-[#141417] via-[#0B0B0D] to-[#1f1b12] shadow-[0_18px_40px_-18px_rgba(212,175,55,0.45)]",
+    badge: "border-[#E6C875]/50 bg-[#D4AF37]/20 text-[#F3E5C3]",
+    accent: "text-[#F3E5C3]",
+  },
+};
+
+export function MembershipShop({ signedIn }: { signedIn: boolean }) {
+  const [plans, setPlans] = useState<PlansResponse | null>(null);
+  const [devStatus, setDevStatus] = useState<DevKeyStatus | null>(null);
+  const [newPlainKey, setNewPlainKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
+
+  const loadDevKeys = async () => {
+    if (!signedIn) return;
+    try {
+      const res = await fetch("/api/membership/dev-keys", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        setDevStatus((await res.json()) as DevKeyStatus);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void fetch("/api/membership/plans", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<PlansResponse>) : null))
+      .then((d) => {
+        if (d?.ok) setPlans(d);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    void loadDevKeys();
+  }, [signedIn]);
+
+  const handleGenerateKey = async () => {
+    setBusy(true);
+    setError("");
+    setNewPlainKey("");
+    try {
+      const res = await fetch("/api/membership/dev-keys", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        apiKey?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok || !data.apiKey) {
+        throw new Error(data?.error || "生成 API 密钥失败");
+      }
+      setNewPlainKey(data.apiKey);
+      await loadDevKeys();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "操作失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeKey = async () => {
+    if (!confirm("确定吊销当前开发者 API 密钥？吊销后现有脚本将立即失效。")) return;
+    setBusy(true);
+    setError("");
+    setNewPlainKey("");
+    try {
+      const res = await fetch("/api/membership/dev-keys", {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      if (!res.ok) throw new Error("吊销失败");
+      await loadDevKeys();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "操作失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const baseUrl = plans?.developerApi.baseUrl ?? "https://moji.lilyco42.top/api/v1/manga";
+  const sampleCurl = `curl -H "Authorization: Bearer ${newPlainKey || "moji_live_YOUR_API_KEY"}" \\\n  "${baseUrl}/search?q=one+piece&limit=10"`;
+
+  return (
+    <div className="rise mx-auto w-full min-w-0 max-w-4xl px-4 pb-16 pt-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/35 bg-[#D4AF37]/15 px-3 py-0.5 text-[11px] font-semibold tracking-wider text-[#E6C875]">
+            <Crown size={13} />
+            L42 · 墨页会员与开放 API
+          </div>
+          <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink-100">
+            Go · Plus · Pro 会员体系
+          </h1>
+          <p className="mt-1 text-sm text-ink-400">
+            解锁更高每日阅读额度、跨平台「好友免注册试读第 1 章」推荐链接，以及开发者漫画 REST API。与{" "}
+            <a
+              href="https://lilyco42.top/#/shop"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#E6C875] underline underline-offset-4"
+            >
+              lilyco42.top 商城
+            </a>{" "}
+            账号体系互通。
+          </p>
+        </div>
+        <a
+          href={plans?.shopUrl ?? "https://lilyco42.top/#/shop"}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E6C875] via-[#D4AF37] to-[#C8A24B] px-4 text-sm font-bold text-[#141417] no-underline shadow-md transition hover:brightness-105"
+        >
+          前往 Lilyco 商城开通
+          <ArrowUpRight size={15} />
+        </a>
+      </div>
+
+      {/* Go / Plus / Pro Metallic Tier Cards */}
+      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
+        {(plans?.tiers.filter((t) => t.id !== "free") ?? []).map((tier) => {
+          const st = TIER_STYLES[tier.id];
+          const isCurrent = devStatus?.tier === tier.id;
+          return (
+            <div
+              key={tier.id}
+              className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border p-5 ${st.shell}`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold tracking-wider ${st.badge}`}
+                  >
+                    <Sparkles size={11} />
+                    {tier.badge}
+                  </span>
+                  {isCurrent && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      <ShieldCheck size={11} />
+                      当前档位
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-baseline justify-between">
+                  <h2 className={`text-xl font-bold ${st.accent}`}>{tier.name}</h2>
+                  <div className="font-mono">
+                    <span className="text-2xl font-extrabold text-ink-100">¥{tier.priceCny}</span>
+                    <span className="text-xs text-ink-400"> / 30天</span>
+                  </div>
+                </div>
+
+                <p className="mt-2 text-xs leading-relaxed text-ink-300">{tier.description}</p>
+
+                <ul className="mt-4 space-y-2 text-xs text-ink-200">
+                  <li className="flex items-center gap-2">
+                    <Check size={14} className="shrink-0 text-[#E6C875]" />
+                    每日可阅读{" "}
+                    <strong className="text-ink-100">
+                      {tier.dailyWorks >= 999 ? "无限（999 部）" : `${tier.dailyWorks} 部`}
+                    </strong>
+                    漫画
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Share2 size={14} className="shrink-0 text-[#E6C875]" />
+                    跨平台免注册推荐链{" "}
+                    <strong className="text-ink-100">{tier.dailyShares} 条/天</strong>
+                    （好友免登读第 1 章）
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <Code2 size={14} className="shrink-0 text-[#E6C875]" />
+                    开发者漫画 API：
+                    <strong className="text-ink-100">
+                      {tier.dailyApiCalls > 0 ? `${tier.dailyApiCalls.toLocaleString()} 次/天` : "不含"}
+                    </strong>
+                  </li>
+                </ul>
+              </div>
+
+              <a
+                href={`${plans?.shopUrl ?? "https://lilyco42.top/#/shop"}?plan=moji_${tier.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-5 flex min-h-10 items-center justify-center gap-1 rounded-xl border border-[#D4AF37]/35 bg-white/5 text-xs font-semibold text-ink-100 no-underline transition hover:bg-white/10"
+              >
+                {isCurrent ? "续费 / 升级档位" : `选择 ${tier.name}`}
+                <ArrowUpRight size={13} />
+              </a>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Member Share Preview Explanation */}
+      <section className="mt-8 rounded-2xl border border-white/10 bg-ink-850/70 p-5">
+        <div className="flex items-center gap-2 text-base font-semibold text-ink-100">
+          <Share2 size={17} className="text-[#E6C875]" />
+          会员跨平台推荐特权（好友免注册试读第 1 章）
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-ink-300">
+          Go / Plus / Pro 会员在任意漫画详情页点击{" "}
+          <strong className="text-ink-100">「推荐给好友（免注册读第 1 章）」</strong>
+          ，即可生成专属 7 天有效推荐链接，分享到微信、QQ、B 站、小红书或 X。好友点开链接无需注册登录即可直接试读该作品第 1 章完整内容，读完后一键注册即可继续追更。
+        </p>
+      </section>
+
+      {/* Developer Manga API Section (Plus / Pro) */}
+      <section className="mt-6 rounded-2xl border border-white/10 bg-ink-850/70 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-base font-semibold text-ink-100">
+            <KeyRound size={17} className="text-[#E6C875]" />
+            开发者开放 API（Plus / Pro 专属）
+          </div>
+          <a
+            href={plans?.developerApi.openapiUrl ?? "/api/v1/manga/openapi.json"}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-mono text-xs text-[#E6C875] hover:underline"
+          >
+            OpenAPI 3.1 契约 <ArrowUpRight size={13} />
+          </a>
+        </div>
+        <p className="mt-1.5 text-xs text-ink-400">
+          通过标准 REST API 检索墨页十万册漫画目录、热门排行与章节元数据，适合 Bot、个人阅读器与 AI Agent 集成。
+        </p>
+
+        {!signedIn ? (
+          <p className="mt-4 text-sm text-ink-300">
+            请先{" "}
+            <a href="#/account" className="text-[#E6C875] underline">
+              登录墨页账号
+            </a>{" "}
+            管理你的开发者 API 密钥。
+          </p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/25 px-3.5 py-3 text-xs">
+              <div>
+                <div className="text-ink-400">当前档位与今日 API 额度</div>
+                <div className="mt-0.5 font-mono text-sm font-semibold text-ink-100">
+                  {(devStatus?.tier ?? "free").toUpperCase()} · 已用 {devStatus?.apiUsed ?? 0} /{" "}
+                  {devStatus?.apiLimit ?? 0} 次
+                </div>
+                {devStatus?.key && (
+                  <div className="mt-1 font-mono text-[11px] text-ink-400">
+                    当前密钥：{devStatus.key.prefix}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleGenerateKey()}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#E6C875] px-3 text-xs font-bold text-[#141417] transition hover:brightness-105 disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
+                  {devStatus?.key ? "重置密钥" : "生成 API 密钥"}
+                </button>
+                {devStatus?.key && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRevokeKey()}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    <Trash2 size={13} />
+                    吊销
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {newPlainKey && (
+              <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-3 text-xs">
+                <div className="font-semibold text-emerald-300">
+                  新密钥已生成（仅展示这一次，请立即保存）：
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-black/40 px-3 py-2 font-mono text-ink-100">
+                  <span className="truncate">{newPlainKey}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(newPlainKey);
+                      setCopiedKey(true);
+                      setTimeout(() => setCopiedKey(false), 1800);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 text-emerald-300"
+                  >
+                    {copiedKey ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey ? "已复制" : "复制"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <p className="text-xs text-rose-300" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Quickstart cURL */}
+        <div className="relative mt-4">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(sampleCurl);
+              setCopiedCurl(true);
+              setTimeout(() => setCopiedCurl(false), 1800);
+            }}
+            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-md border border-white/15 bg-ink-850 px-2 py-1 text-[11px] text-ink-200"
+          >
+            {copiedCurl ? <Check size={12} /> : <Copy size={12} />}
+            {copiedCurl ? "已复制" : "复制"}
+          </button>
+          <pre className="m-0 overflow-x-auto rounded-xl border border-white/10 bg-black/50 p-3.5 font-mono text-[11px] leading-relaxed text-ink-200">
+            {sampleCurl}
+          </pre>
+        </div>
+      </section>
+    </div>
+  );
+}
