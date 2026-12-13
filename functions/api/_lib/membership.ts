@@ -355,7 +355,7 @@ export function membershipRoutes() {
             {
               id: orderId,
               delta: -pointsCost,
-              kind: "redeem",
+              kind: "redeem" as const,
               note: `兑换墨页 ${spec.name} 会员（${rules.membershipDays} 天）`,
               createdAt: now,
             },

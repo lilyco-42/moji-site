@@ -60,7 +60,7 @@ export function createAdminRoutes() {
       const next=w.paidPoints+delta;
       if(next<0)throw new Error("negative_balance");
       w.paidPoints=next;
-      w.ledger=[{id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust",note,createdAt:Date.now()},...w.ledger].slice(0,80);
+      w.ledger=[{id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust" as const,note,createdAt:Date.now()},...w.ledger].slice(0,80);
       return {changed:true,result:next};
     }).catch(()=>null);
     if(paidPoints===null)return c.json({error:"余额不能为负"},400);
