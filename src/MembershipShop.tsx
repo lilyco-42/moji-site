@@ -17,6 +17,7 @@ import {
   CrossFlashBurst,
   MetallicPassCard,
   RadialSparkBurst,
+  ResponsiveCheckoutModal,
   RingRippleBurst,
   ShutterWipe,
   type PassCardTier,
@@ -115,6 +116,7 @@ export function MembershipShop({
   const [shutterKey, setShutterKey] = useState(0);
   const [showShutter, setShowShutter] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
+  const [selectedTier, setSelectedTier] = useState<(TierSpec & { id: "go" | "plus" | "pro" }) | null>(null);
   const [needInfo, setNeedInfo] = useState<{ tierName: string; cost: number; missing: number } | null>(null);
 
   const [redeemingTier, setRedeemingTier] = useState<string | null>(null);
@@ -174,6 +176,14 @@ export function MembershipShop({
     void loadAccountState();
   }, [signedIn]);
 
+  const handleOpenTierModal = (tier: TierSpec & { id: "go" | "plus" | "pro" }) => {
+    if (!signedIn) {
+      window.location.hash = "#/account";
+      return;
+    }
+    setSelectedTier(tier);
+  };
+
   const handleSelectTier = async (tier: TierSpec) => {
     if (!signedIn) {
       window.location.hash = "#/account";
@@ -214,14 +224,16 @@ export function MembershipShop({
       if (res.status === 402 || data?.code === "insufficient_points") {
         const bal = data?.balance ?? currentBalance;
         const req = data?.required ?? cost;
+        setSelectedTier(null);
         setNeedInfo({ tierName: tier.name, cost: req, missing: Math.max(1, req - bal) });
         setBurstKey((k) => k + 1);
         triggerStage("need_points");
         return;
       }
       if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || "兑换失败");
+        throw new Error(data?.error || (res.status === 429 ? "边缘请求限流，请稍后再试" : "兑换失败"));
       }
+      setSelectedTier(null);
       setBurstKey((k) => k + 1);
       setToast({ ok: `${tier.name} 已生效 · 余 ${data.balance ?? 0} 积分` });
       await loadAccountState();
@@ -235,6 +247,7 @@ export function MembershipShop({
   const handleCreateAfdianTopup = async (packId: string) => {
     setTopupBusy(true);
     setToast({});
+    const fallbackPack = packs.find((p) => p.id === packId) ?? packs[0];
     try {
       const res = await fetch("/api/wallet/topup/afdian", {
         method: "POST",
@@ -242,6 +255,18 @@ export function MembershipShop({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ packId }),
       });
+      if (res.status === 429) {
+        const fallbackId = `L42-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+        setTopupIntent({
+          intentId: fallbackId,
+          remark: fallbackId,
+          cny: fallbackPack.cny,
+          points: fallbackPack.points,
+          checkoutUrl: `https://lilyco42.top/#/shop?pack=${encodeURIComponent(packId)}`,
+        });
+        setToast({ ok: "Cloudflare 免费边缘额度临时限流，已切换直连收银台" });
+        return;
+      }
       const data = (await res.json().catch(() => null)) as (TopupIntentState & { ok?: boolean; error?: string }) | null;
       if (!res.ok || !data?.ok) throw new Error(data?.error || "创建失败");
       setTopupIntent(data);
@@ -546,11 +571,11 @@ export function MembershipShop({
                           redeemingTier === tier.id
                             ? "处理中…"
                             : isCur
-                              ? `续费 ${pts} 积分`
-                              : `${pts} 积分开通`
+                              ? "查看 · 续费"
+                              : `查看 · ${pts} 积分`
                         }
                         compact
-                        onClick={() => void handleSelectTier(tier)}
+                        onClick={() => handleOpenTierModal(tier)}
                       />
                       {/* Ultra-compact icon perks (no text walls) */}
                       <div className="flex items-center justify-around rounded-xl border border-white/10 bg-black/25 px-2 py-1.5 font-mono text-[11px] text-ink-300">
@@ -818,6 +843,95 @@ export function MembershipShop({
           )}
         </div>
       )}
+      {/* Lilyco UI Responsive Checkout Modal (Desktop 2-col / Mobile bottom sheet) */}
+      {selectedTier && (() => {
+        const pts = Math.round(selectedTier.priceCny * (plans?.pointsPerCny ?? 10));
+        const bal = walletInfo?.balance ?? 0;
+        const missing = Math.max(0, pts - bal);
+        const isCur = currentTier.toLowerCase() === selectedTier.id;
+        const previewCard = (compact: boolean) => (
+          <MetallicPassCard
+            tier={CARD_TIER_MAP[selectedTier.id]}
+            title={`MOJI ${selectedTier.name.toUpperCase()}`}
+            brandMonogram="L42"
+            holder={holderName}
+            cardNo={`${pts} PTS · 30D`}
+            expiresText={isCur ? "ACTIVE" : `¥${selectedTier.priceCny}`}
+            quotaText={selectedTier.dailyWorks >= 999 ? "999 部/日" : `${selectedTier.dailyWorks} 部/日`}
+            compact={compact}
+          />
+        );
+        return (
+          <ResponsiveCheckoutModal
+            open={true}
+            onClose={() => setSelectedTier(null)}
+            title={`墨页 ${selectedTier.name} · ${pts} 积分`}
+            subtitle={`30 天独立权益 · 当前余额 ${bal} 积分`}
+            desktopPreview={
+              <div className="space-y-3">
+                {previewCard(false)}
+                <div className="grid grid-cols-3 gap-2 text-center font-mono text-[11px] text-ink-300">
+                  <div className="rounded-xl border border-white/10 bg-black/30 py-2">
+                    <div className="text-[#E6C875]">{selectedTier.dailyWorks >= 999 ? "∞" : selectedTier.dailyWorks}</div>
+                    <div className="mt-0.5 text-[10px] text-ink-400">部/日</div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/30 py-2">
+                    <div className="text-[#E6C875]">{selectedTier.dailyShares}</div>
+                    <div className="mt-0.5 text-[10px] text-ink-400">分享链/日</div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/30 py-2">
+                    <div className="text-[#E6C875]">{selectedTier.dailyApiCalls > 0 ? selectedTier.dailyApiCalls : "—"}</div>
+                    <div className="mt-0.5 text-[10px] text-ink-400">API/日</div>
+                  </div>
+                </div>
+              </div>
+            }
+            mobilePreview={previewCard(true)}
+          >
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5">
+                <span className="text-ink-400">所需积分</span>
+                <span className="font-mono text-base font-bold text-[#E6C875]">{pts} 积分</span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5">
+                <span className="text-ink-400">当前统一余额</span>
+                <span className={`font-mono font-semibold ${missing > 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                  {bal} 积分
+                </span>
+              </div>
+              {missing > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTier(null);
+                    setNeedInfo({ tierName: selectedTier.name, cost: pts, missing });
+                    setBurstKey((k) => k + 1);
+                    triggerStage("need_points");
+                  }}
+                  className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6C875] font-bold text-[#141417] transition hover:brightness-105"
+                >
+                  <Wallet size={14} />
+                  还差 {missing} 积分 · 去充值
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={redeemingTier !== null}
+                  onClick={() => void handleSelectTier(selectedTier)}
+                  className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E6C875] via-[#D4AF37] to-[#C8A24B] font-bold text-[#141417] shadow-md transition hover:brightness-105 disabled:opacity-50"
+                >
+                  <Sparkles size={14} />
+                  {redeemingTier === selectedTier.id
+                    ? "开通中…"
+                    : isCur
+                      ? `确认续费 ${selectedTier.name}（${pts} 积分）`
+                      : `立即用 ${pts} 积分开通 ${selectedTier.name}`}
+                </button>
+              )}
+            </div>
+          </ResponsiveCheckoutModal>
+        );
+      })()}
     </section>
   );
 }

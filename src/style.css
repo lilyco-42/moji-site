@@ -12,6 +12,12 @@
   --color-ink-400: #8f8f8f;
   --color-ink-300: #b4b4b4;
   --color-ink-100: #ececec;
+  --color-card: #14151a;
+  --color-card-foreground: #ececec;
+  --color-muted: #262830;
+  --color-muted-foreground: #9ca3af;
+  --color-accent: #262830;
+  --color-border: rgba(255, 255, 255, 0.12);
   --font-sans: "Inter", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
