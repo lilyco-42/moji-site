@@ -1,1 +1,1 @@
-{"version":1,"include":["/*"],"exclude":["/moji-archive.wasm","/","/index.html","/assets/*","/favicon.svg","/robots.txt","/404.html","/lilyco-account","/lilyco-account.html","/lilyco-account.js","/lilyco-account.css"]}
+{"version":1,"include":["/*"],"exclude":["/offline-mirrors.json","/moji-archive.wasm","/","/index.html","/assets/*","/favicon.svg","/robots.txt","/404.html","/lilyco-account","/lilyco-account.html","/lilyco-account.js","/lilyco-account.css"]}

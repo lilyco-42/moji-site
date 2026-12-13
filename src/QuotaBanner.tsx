@@ -74,7 +74,13 @@ export function QuotaBanner() {
         <Activity size={12} className="shrink-0 opacity-75" aria-hidden="true" />
         <span className="truncate font-mono">{label}</span>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2.5">
+        <a
+          href="#/offline"
+          className="inline-flex items-center gap-0.5 font-medium underline underline-offset-4 opacity-85 hover:opacity-100"
+        >
+          离线/客户端
+        </a>
         <a
           href="https://status.lilyco42.top/"
           target="_blank"

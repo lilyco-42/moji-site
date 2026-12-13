@@ -24,6 +24,7 @@ import "./style.css";
 
 import { AccountView, WorkSocial } from "./Social";
 import { QuotaBanner } from "./QuotaBanner";
+import { OfflineRescue } from "./OfflineRescue";
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
 const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
 const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
@@ -43,6 +44,7 @@ type Route =
   | { view: "share"; token: string }
   | { view: "rank" }
   | { view: "admin" }
+  | { view: "offline" }
   | { view: "recommend" }
   | { view: "request" }
   | { view: "inbox" }
@@ -59,6 +61,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === "share" && parts[1]) return { view: "share", token: decodeURIComponent(parts[1]) };
   if (parts[0] === "rank") return { view: "rank" };
   if (parts[0] === "admin") return { view: "admin" };
+  if (parts[0] === "offline") return { view: "offline" };
   if (parts[0] === "recommend") return { view: "recommend" };
   if (parts[0] === "request") return { view: "request" };
   if (parts[0] === "inbox") return { view: "inbox" };
@@ -91,6 +94,9 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  if (guestRoute.view === "offline") {
+    return <OfflineRescue onBack={() => navigate("/")} />;
+  }
   if (guestRoute.view === "share") {
     return (
       <Suspense fallback={<p role="status" className="pt-24 text-center">正在打开推荐试读…</p>}>
@@ -114,9 +120,13 @@ export function App() {
     return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
       <div className="flex items-center justify-between px-4 pt-12">
         <div className="flex items-center gap-2 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
-        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-400">免费 · 无广</span>
+        <div className="flex items-center gap-2">
+          <a href="#/offline" className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-200 no-underline hover:bg-white/10">离线缓存 / 客户端</a>
+          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-400">免费 · 无广</span>
+        </div>
       </div>
       <AccountView account={account}/>
+      {account.problem && <OfflineRescue compact />}
     </main>;
   }
   return <LibraryApp key={account.user.id} account={account}/>;
@@ -319,7 +329,7 @@ function LibraryApp({account}:{account:ReturnType<typeof useSocialAccount>}) {
 
         <main className="min-h-0 flex-1 overflow-y-auto">
           <Suspense fallback={<div className="px-4 py-6 text-sm text-ink-400" role="status">正在加载页面…</div>}>
-          {route.view === "account" ? <AccountView account={account} /> : route.view === "membership" ? <MembershipShop signedIn={!!account.user} /> : route.view === "share" ? <SharePreview token={route.token} onHome={() => navigate("/")} onOpenSeries={onPick} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
+          {route.view === "account" ? <AccountView account={account} /> : route.view === "offline" ? <OfflineRescue onBack={() => navigate("/")} onOpenSeries={onPick} /> : route.view === "membership" ? <MembershipShop signedIn={!!account.user} /> : route.view === "share" ? <SharePreview token={route.token} onHome={() => navigate("/")} onOpenSeries={onPick} /> : route.view === "admin" ? <AdminUsers /> : route.view === "recommend" ? <Recommendations accountId={account.user?.id ?? null} /> : route.view === "rank" ? <HotRank /> : route.view === "manwa" ? (
             <ManwaView
               tag={route.tag}
               page={route.page}
