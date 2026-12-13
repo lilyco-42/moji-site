@@ -2,6 +2,7 @@ import { Offline } from "./Offline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReadableSeries } from "./data";
+import { recordReadingHistory } from "./reading-history";
 
 type Props = {
   series: ReadableSeries;
@@ -142,6 +143,15 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
       reported.current = current;
       setSeen(current);
       saveResume(series.id, chapter.id, current);
+      recordReadingHistory({
+        seriesId: series.id,
+        title: series.title,
+        cover: series.cover,
+        chapterId: chapter.id,
+        chapterTitle: chapter.title,
+        page: current,
+        totalPages: chapter.pages.length,
+      });
     };
     const onScroll = () => {
       if (!frame) frame = window.requestAnimationFrame(pick);

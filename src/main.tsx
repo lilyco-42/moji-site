@@ -9,6 +9,7 @@ import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdF
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
+import { clearReadingHistory, loadReadingHistory, removeReadingHistory, subscribeReadingHistory, type ReadingHistoryEntry } from "./reading-history";
 import { useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
@@ -343,14 +344,20 @@ function Rail({
   onPick: (id: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [historyVersion, setHistoryVersion] = useState(0);
+  useEffect(() => subscribeReadingHistory(() => setHistoryVersion((v) => v + 1)), []);
   const needle = filter.trim().toLowerCase();
-  const all = readable?.series ?? [];
+  const history = useMemo(
+    () => loadReadingHistory(readable?.series),
+    [readable?.series, historyVersion],
+  );
   const shown = needle
-    ? all.filter((series) => {
-        const author = (series as { author?: string }).author ?? "";
-        return series.title.toLowerCase().includes(needle) || author.toLowerCase().includes(needle);
-      })
-    : all;
+    ? history.filter(
+        (entry) =>
+          entry.title.toLowerCase().includes(needle) ||
+          (entry.chapterTitle ?? "").toLowerCase().includes(needle),
+      )
+    : history;
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onClose} aria-hidden />}
@@ -419,48 +426,65 @@ function Rail({
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-          <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读精读</div>
-          {!readable && <div className="px-1 py-2">
-            <button type="button" className="row w-full rounded-lg px-2 py-2 text-left text-[12px] text-ink-300 disabled:opacity-50"
-              disabled={catalogLoading} onClick={onLoadCatalog}>
-              {catalogLoading ? "正在加载目录…" : catalogError ? "重试加载可读目录" : "展开可读目录"}
-            </button>
-          </div>}
-          {readable && <div className="mb-1 px-1">
-            <div className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1.5 focus-within:bg-white/10">
-              <Search size={13} className="shrink-0 text-ink-400" />
-              <input
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="筛选作品或作者"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-100 outline-none placeholder:text-ink-400"
-                spellCheck={false}
-                autoComplete="off"
-              />
-              {filter ? (
-                <button
-                  type="button"
-                  onClick={() => setFilter("")}
-                  className="shrink-0 text-ink-400 hover:text-ink-100"
-                  aria-label="清空筛选"
-                >
-                  <X size={12} />
-                </button>
-              ) : null}
+          <div className="flex items-center justify-between px-2 pb-1 pt-3">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-400">阅读记录</span>
+            {history.length > 0 && (
+              <button
+                type="button"
+                onClick={clearReadingHistory}
+                className="text-[11px] text-ink-400 transition hover:text-ink-100"
+              >
+                清空
+              </button>
+            )}
+          </div>
+          {history.length > 0 && (
+            <div className="mb-1 px-1">
+              <div className="flex items-center gap-1.5 rounded-lg bg-white/5 px-2 py-1.5 focus-within:bg-white/10">
+                <Search size={13} className="shrink-0 text-ink-400" />
+                <input
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder="筛选阅读记录"
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-ink-100 outline-none placeholder:text-ink-400"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                {filter ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilter("")}
+                    className="shrink-0 text-ink-400 hover:text-ink-100"
+                    aria-label="清空筛选"
+                  >
+                    <X size={12} />
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>}
-          {readable && shown.length === 0 ? <div className="px-2 py-2 text-[12px] text-ink-400">没有匹配的作品</div> : null}
-          {shown.map((series) => (
-            <button
-              key={series.id}
-              type="button"
-              onClick={() => onPick(series.id)}
-              className="row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[13px] text-ink-300"
-            >
-              <span className="truncate">{series.title}</span>
-              <span className="ml-auto shrink-0 text-[11px] text-ink-400">{series.chapters.length} 集</span>
-            </button>
-          ))}
+          )}
+          {history.length === 0 ? (
+            <div className="px-2 py-2 text-[12px] leading-relaxed text-ink-400">
+              暂无阅读记录，打开任意漫画阅读后会自动显示在这里。
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="px-2 py-2 text-[12px] text-ink-400">没有匹配的阅读记录</div>
+          ) : (
+            shown.map((entry: ReadingHistoryEntry) => (
+              <button
+                key={entry.seriesId}
+                type="button"
+                onClick={() => onPick(entry.seriesId)}
+                className="row flex w-full flex-col rounded-lg px-2 py-2 text-left text-[13px] text-ink-300"
+              >
+                <span className="w-full truncate text-ink-100">{entry.title}</span>
+                <span className="w-full truncate text-[11px] text-ink-400">
+                  {entry.chapterTitle ? `${entry.chapterTitle} · ` : ""}第 {entry.page + 1}
+                  {entry.totalPages ? `/${entry.totalPages}` : ""} 页
+                </span>
+              </button>
+            ))
+          )}
         </div>
 
         <div className="border-t border-white/5 px-3 py-3 text-[11px] leading-relaxed text-ink-400">
@@ -550,7 +574,13 @@ function Home({
   hot: Entry[];
   onPick: (id: string) => void;
 }) {
-  const [showAllReadable, setShowAllReadable] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  useEffect(() => subscribeReadingHistory(() => setHistoryVersion((v) => v + 1)), []);
+  const readingHistory = useMemo(
+    () => (term ? [] : loadReadingHistory(readable.series)),
+    [readable.series, term, historyVersion],
+  );
   const readableMatches = useMemo(() => {
     const needle = term.toLowerCase();
     return needle ? readable.series.filter((item) =>
@@ -561,19 +591,6 @@ function Home({
     const readableIds = new Set(readableMatches.map(item => item.id));
     return hits.filter(entry => !readableIds.has(entry[0]));
   }, [hits, readableMatches]);
-  const resuming = useMemo(() => {
-    if (term) return [];
-    const items: { series: ReadableSeries; chapter: ReadableSeries["chapters"][number]; page: number; total: number }[] = [];
-    for (const series of readable.series) {
-      const saved = loadResume(series.id);
-      if (!saved) continue;
-      const chapter = series.chapters.find(item => item.id === saved.chapter);
-      if (!chapter) continue;
-      items.push({ series, chapter, page: saved.page, total: chapter.pageCount });
-      if (items.length === 4) break;
-    }
-    return items;
-  }, [readable.series, term]);
   const readablePriority = readableMatches.findIndex(item => Boolean(item.cover));
   const metadataPriority = readablePriority < 0 ? metadataHits.findIndex(entry => Boolean(entry[4])) : -1;
   return (
@@ -600,7 +617,7 @@ function Home({
             <Sparkles size={18} className="shrink-0 text-ink-100" aria-hidden="true" />
             <span className="min-w-0 flex-1 leading-snug">
               <span className="block text-[14px] font-semibold text-ink-100">为你推荐</span>
-              <span className="block text-[11px] text-ink-400">浏览可读精选，或按你选的题材找漫画</span>
+              <span className="block text-[11px] text-ink-400">按你的阅读记录与题材偏好找漫画</span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
           </a>
@@ -667,64 +684,79 @@ function Home({
         </div>
       ) : (
         <>
-          {resuming.length > 0 && (
-            <Section title="继续阅读">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {resuming.map((item) => (
+          <Section
+            title="我的阅读记录"
+            aside={
+              readingHistory.length > 0 ? (
+                <div className="flex items-center gap-2">
+                  {readingHistory.length > 8 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllHistory((prev) => !prev)}
+                      className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
+                    >
+                      {showAllHistory ? "收起" : `全部 ${readingHistory.length} 部`}
+                    </button>
+                  )}
                   <button
-                    key={item.series.id}
                     type="button"
-                    onClick={() => onPick(item.series.id)}
-                    className="row flex items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-2 py-2 text-left"
+                    onClick={clearReadingHistory}
+                    className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
                   >
-                    <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md bg-ink-750">
-                      <Artwork src={item.series.cover} alt={item.series.title} className="h-full w-full object-cover" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] text-ink-100">{item.series.title}</div>
-                      <div className="truncate text-[11px] text-ink-400">
-                        {item.chapter.title} · 第 {item.page + 1}/{item.total} 页
-                      </div>
-                    </div>
-                    <ChevronRight size={15} className="shrink-0 text-ink-400" />
+                    清空记录
                   </button>
+                </div>
+              ) : null
+            }
+          >
+            {readingHistory.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-ink-850/40 px-4 py-8 text-center">
+                <p className="text-[13px] text-ink-300">还没有个人阅读记录</p>
+                <p className="mt-1 text-[11px] text-ink-400">
+                  搜索作品或去「热度榜 / 为你推荐」打开任意漫画，读到哪一页都会自动保存在这里，方便下次一键续读。
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {(showAllHistory ? readingHistory : readingHistory.slice(0, 8)).map((item) => (
+                  <div
+                    key={item.seriesId}
+                    className="row group flex items-center gap-3 rounded-xl border border-white/10 bg-ink-850/70 px-2.5 py-2 transition hover:border-white/20"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onPick(item.seriesId)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md bg-ink-750">
+                        <Artwork
+                          src={item.cover ?? null}
+                          alt={item.title}
+                          width={40}
+                          height={56}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium text-ink-100">{item.title}</div>
+                        <div className="mt-0.5 truncate text-[11px] text-ink-400">
+                          {item.chapterTitle ? `${item.chapterTitle} · ` : ""}第 {item.page + 1}
+                          {item.totalPages ? `/${item.totalPages}` : ""} 页
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeReadingHistory(item.seriesId)}
+                      aria-label={`删除 ${item.title} 的阅读记录`}
+                      className="shrink-0 rounded-lg p-1.5 text-ink-400 opacity-60 transition hover:bg-white/10 hover:text-ink-100 group-hover:opacity-100"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
                 ))}
               </div>
-            </Section>
-          )}
-          <Section title="可读精读" aside={readable.series.length > 12 ? (
-            <button
-              type="button"
-              onClick={() => setShowAllReadable((prev) => !prev)}
-              className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
-            >
-              {showAllReadable ? "收起" : `全部 ${readable.series.length} 部`}
-            </button>
-          ) : null}>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {(showAllReadable ? readable.series : readable.series.slice(0, 12)).map((series) => (
-                <button
-                  key={series.id}
-                  type="button"
-                  onClick={() => onPick(series.id)}
-                  className="group overflow-hidden rounded-2xl border border-white/10 bg-ink-850 text-left transition hover:border-white/20"
-                >
-                  <div className="aspect-[3/4] overflow-hidden bg-ink-750">
-                    <Artwork
-                      src={series.cover}
-                      alt={series.title}
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                    />
-                  </div>
-                  <div className="px-3 py-2">
-                    <div className="truncate text-[13px] font-medium text-ink-100">{series.title}</div>
-                    <div className="truncate text-[11px] text-ink-400">
-                      {series.chapters.length} 集 · {series.license}
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
+            )}
           </Section>
 
           <Section title="目录热门">

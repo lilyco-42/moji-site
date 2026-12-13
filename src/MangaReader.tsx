@@ -4,6 +4,7 @@ import rules from "../shared/reading.json";
 import { mdChapter, mdLangLabel } from "./data";
 import type { MdChapterPages } from "./data";
 import { pageNearLine } from "./Reader";
+import { recordReadingHistory } from "./reading-history";
 
 type Props = {
   seriesId: string;
@@ -88,7 +89,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     return data && saved?.chapter === chapterId
       ? Math.max(0, Math.min(Math.trunc(saved.page), data.pages.length - 1))
       : 0;
-  }, [data, chapterId, seriesId]);
+  }, [data, chapterId, seriesId, seriesTitle]);
 
   // 恢复到已读页，该页本身也是首个高优先级请求。
   useEffect(() => {
@@ -103,6 +104,18 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
 
   useEffect(() => {
     if (!data) return;
+    const save = (page: number) => {
+      saveMdResume(seriesId, chapterId, page);
+      recordReadingHistory({
+        seriesId,
+        title: seriesTitle || seriesId,
+        chapterId,
+        chapterTitle: data.chapter ? `第 ${data.chapter} 话` : data.title || undefined,
+        page,
+        totalPages: data.pages.length,
+      });
+    };
+    save(reported.current);
     let frame = 0;
     const onScroll = () => {
       if (frame) return;
@@ -111,7 +124,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
         const current = pageNearLine(pageRefs.current, 80, data.pages.length);
         if (current === reported.current) return;
         reported.current = current;
-        saveMdResume(seriesId, chapterId, current);
+        save(current);
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -119,7 +132,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       window.removeEventListener("scroll", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [data, chapterId, seriesId]);
+  }, [data, chapterId, seriesId, seriesTitle]);
 
   const pageSrc = useCallback((src: string) => {
     const retry = Object.hasOwn(retries, src) ? retries[src] : 0;
