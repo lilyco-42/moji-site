@@ -1,4 +1,4 @@
-import type { ReadableSeries } from "./data";
+import { coverUrl, detail, lookupEntry, type ReadableSeries } from "./data";
 
 export interface ReadingHistoryEntry {
   seriesId: string;
@@ -156,4 +156,85 @@ export function subscribeReadingHistory(listener: () => void): () => void {
     window.removeEventListener(HISTORY_EVENT, listener);
     window.removeEventListener("storage", listener);
   };
+}
+
+export function patchReadingHistoryMeta(
+  seriesId: string,
+  title?: string | null,
+  cover?: string | null,
+): void {
+  const cleanTitle = typeof title === "string" ? title.trim() : "";
+  const cleanCover = typeof cover === "string" && cover.trim() ? cover.trim() : undefined;
+  if (!cleanTitle && !cleanCover) return;
+  try {
+    const list = loadReadingHistory();
+    let changed = false;
+    const updated = list.map((item) => {
+      if (item.seriesId !== seriesId) return item;
+      const nextTitle = cleanTitle && cleanTitle !== seriesId ? cleanTitle : item.title;
+      const nextCover = cleanCover ?? item.cover;
+      if (nextTitle === item.title && nextCover === item.cover) return item;
+      changed = true;
+      return { ...item, title: nextTitle, cover: nextCover };
+    });
+    if (changed) {
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+      window.dispatchEvent(new Event(HISTORY_EVENT));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const attemptedHydrate = new Set<string>();
+
+function needsHydration(entry: ReadingHistoryEntry): boolean {
+  return !entry.title || entry.title === entry.seriesId || !entry.cover;
+}
+
+/**
+ * Resolves real manga titles & covers for legacy/online reading history IDs
+ * (e.g. `mw-153647`, `kitsu-14916`) via `lookupEntry` and `/api/series/:id`,
+ * persisting them to `localStorage` so subsequent loads are instant.
+ */
+export async function hydrateMissingHistoryMeta(
+  entries: readonly ReadingHistoryEntry[],
+): Promise<void> {
+  const targets = entries.filter(
+    (entry) => needsHydration(entry) && !attemptedHydrate.has(entry.seriesId),
+  );
+  if (targets.length === 0) return;
+
+  for (const entry of targets) {
+    attemptedHydrate.add(entry.seriesId);
+  }
+
+  // Resolve in small concurrent batches to avoid bursting /api/series/*
+  const batchSize = 4;
+  for (let i = 0; i < targets.length; i += batchSize) {
+    const batch = targets.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(async (entry) => {
+        const cached = lookupEntry(entry.seriesId);
+        if (cached && cached[1]) {
+          patchReadingHistoryMeta(
+            entry.seriesId,
+            cached[1],
+            cached[4] ? coverUrl(cached[4]) : undefined,
+          );
+          if (cached[4]) return;
+        }
+        const record = await detail(entry.seriesId);
+        if (!record) return;
+        const resolvedTitle = typeof record.title === "string" ? record.title.trim() : "";
+        const resolvedCover =
+          typeof record.cover === "string" && record.cover.trim()
+            ? coverUrl(record.cover.trim())
+            : undefined;
+        if (resolvedTitle || resolvedCover) {
+          patchReadingHistoryMeta(entry.seriesId, resolvedTitle, resolvedCover);
+        }
+      }),
+    );
+  }
 }
