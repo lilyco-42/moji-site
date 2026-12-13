@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@lyco-team/lilyco-ui/styles.css";
 
 @theme {
   --color-ink-950: #0d0d0d;
