@@ -27,6 +27,8 @@ type TierSpec = {
 type PlansResponse = {
   ok: boolean;
   shopUrl: string;
+  accountUrl?: string;
+  pointsPerCny?: number;
   membershipDays: number;
   tiers: TierSpec[];
   developerApi: {
@@ -73,6 +75,8 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
   const [plans, setPlans] = useState<PlansResponse | null>(null);
   const [devStatus, setDevStatus] = useState<DevKeyStatus | null>(null);
   const [newPlainKey, setNewPlainKey] = useState("");
+  const [receiptInput, setReceiptInput] = useState("");
+  const [fulfillStatus, setFulfillStatus] = useState<{ busy?: boolean; notice?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copiedKey, setCopiedKey] = useState(false);
@@ -104,6 +108,51 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
 
   useEffect(() => {
     void loadDevKeys();
+  }, [signedIn]);
+
+  const fulfillReceipt = async (raw: string) => {
+    const receipt = raw.trim();
+    if (!receipt) return;
+    setFulfillStatus({ busy: true });
+    try {
+      const res = await fetch("/api/membership/fulfill", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receipt }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        tier?: string;
+        alreadyFulfilled?: boolean;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "凭证核销失败");
+      }
+      setReceiptInput("");
+      setFulfillStatus({
+        notice: data.alreadyFulfilled
+          ? `该订单凭证已核销，当前档位：${(data.tier ?? "").toUpperCase()}。`
+          : `会员凭证核销成功！已为你开通 ${(data.tier ?? "").toUpperCase()} 档位（30 天）。`,
+      });
+      await loadDevKeys();
+    } catch (e) {
+      setFulfillStatus({ error: e instanceof Error ? e.message : "核销失败" });
+    }
+  };
+
+  // Auto-fulfill when redirected back from lilyco42.top/#/shop with ?receipt=...
+  useEffect(() => {
+    if (!signedIn) return;
+    const hash = window.location.hash || "";
+    const qIdx = hash.indexOf("?");
+    if (qIdx < 0) return;
+    const params = new URLSearchParams(hash.slice(qIdx + 1));
+    const receipt = params.get("receipt");
+    if (!receipt) return;
+    window.history.replaceState(null, "", "#/membership");
+    void fulfillReceipt(receipt);
   }, [signedIn]);
 
   const handleGenerateKey = async () => {
@@ -180,15 +229,32 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
           </p>
         </div>
         <a
-          href={plans?.shopUrl ?? "https://lilyco42.top/#/shop"}
+          href={plans?.shopUrl ?? "https://lilyco42.top/#/shop?tab=ecosystem"}
           target="_blank"
           rel="noreferrer"
           className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E6C875] via-[#D4AF37] to-[#C8A24B] px-4 text-sm font-bold text-[#141417] no-underline shadow-md transition hover:brightness-105"
         >
-          前往 Lilyco 商城开通
+          前往统一钱包积分兑换
           <ArrowUpRight size={15} />
         </a>
       </div>
+
+      {fulfillStatus.notice && (
+        <div
+          role="status"
+          className="mt-4 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-300"
+        >
+          {fulfillStatus.notice}
+        </div>
+      )}
+      {fulfillStatus.error && (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-rose-400/35 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-300"
+        >
+          {fulfillStatus.error}
+        </div>
+      )}
 
       {/* Go / Plus / Pro Metallic Tier Cards */}
       <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -218,9 +284,16 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
 
                 <div className="mt-3 flex items-baseline justify-between">
                   <h2 className={`text-xl font-bold ${st.accent}`}>{tier.name}</h2>
-                  <div className="font-mono">
-                    <span className="text-2xl font-extrabold text-ink-100">¥{tier.priceCny}</span>
-                    <span className="text-xs text-ink-400"> / 30天</span>
+                  <div className="text-right font-mono">
+                    <div>
+                      <span className="text-2xl font-extrabold text-ink-100">
+                        {Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10))}
+                      </span>
+                      <span className="text-xs text-[#E6C875]"> 积分</span>
+                    </div>
+                    <div className="text-[11px] text-ink-400">
+                      约 ¥{tier.priceCny} / {plans?.membershipDays ?? 30}天
+                    </div>
                   </div>
                 </div>
 
@@ -252,18 +325,46 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
               </div>
 
               <a
-                href={`${plans?.shopUrl ?? "https://lilyco42.top/#/shop"}?plan=moji_${tier.id}`}
+                href={`https://lilyco42.top/#/shop?tab=ecosystem&sku=moji_${tier.id}`}
                 target="_blank"
                 rel="noreferrer"
                 className="mt-5 flex min-h-10 items-center justify-center gap-1 rounded-xl border border-[#D4AF37]/35 bg-white/5 text-xs font-semibold text-ink-100 no-underline transition hover:bg-white/10"
               >
-                {isCurrent ? "续费 / 升级档位" : `选择 ${tier.name}`}
+                {isCurrent
+                  ? "续费 / 升级档位"
+                  : `用 ${Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10))} 积分兑换 ${tier.name}`}
                 <ArrowUpRight size={13} />
               </a>
             </div>
           );
         })}
       </div>
+
+      {/* Manual Receipt Fulfillment Fallback */}
+      {signedIn && (
+        <section className="mt-6 rounded-2xl border border-white/10 bg-ink-850/70 p-4">
+          <div className="text-sm font-semibold text-ink-100">已有统一钱包兑换凭证？手动激活</div>
+          <p className="mt-1 text-xs text-ink-400">
+            在 lilyco42.top 兑换后通常会自动跳转并秒级激活；如跨设备兑换，可粘贴订单中的签名凭证手动核销。
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input
+              value={receiptInput}
+              onChange={(e) => setReceiptInput(e.target.value)}
+              placeholder="粘贴 ECO 签名凭证…"
+              className="min-w-[200px] flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-ink-100 outline-none focus:border-[#E6C875]"
+            />
+            <button
+              type="button"
+              disabled={fulfillStatus.busy || !receiptInput.trim()}
+              onClick={() => void fulfillReceipt(receiptInput)}
+              className="inline-flex min-h-9 items-center rounded-lg bg-[#E6C875] px-4 text-xs font-bold text-[#141417] disabled:opacity-50"
+            >
+              {fulfillStatus.busy ? "核销中…" : "立即激活"}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Member Share Preview Explanation */}
       <section className="mt-8 rounded-2xl border border-white/10 bg-ink-850/70 p-5">
