@@ -13,6 +13,7 @@ import { createAuthRoutes } from "./_lib/social-auth";
 import { createAdminRoutes } from "./_lib/social-admin";
 import { recommendationRoutes } from "./_lib/recommendations";
 import { developerMangaApiRoutes, membershipRoutes } from "./_lib/membership";
+import { unifiedWalletRoutes } from "./_lib/unified-wallet";
 import { socialRoutes } from "./_lib/social";
 import { getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
@@ -60,6 +61,10 @@ type Bindings = {
   STATIC_CATALOG_SEARCH?: string;
   MOJI_MODERATION_ENABLED?: string;
   MOJI_ADMIN_USER_ID?: string;
+  AFDIAN_USER_ID?: string;
+  AFDIAN_TOKEN?: string;
+  AFDIAN_CREATOR_SLUG?: string;
+  AFDIAN_PLAN_URL?: string;
 };
 // 之前用 Parameters<Parameters<App["post"]>[1]>[0] 反推上下文类型，
 // Hono 升级后 post 的重载变多，反推出来是 never，整份文件全红。直接用官方 Context 泛型。
@@ -2513,6 +2518,8 @@ app.use("/recommendations/*", communityDb);
 app.route("/recommendations", recommendationRoutes());
 app.use("/membership/*", communityDb);
 app.route("/membership", membershipRoutes());
+app.use("/wallet/*", communityDb);
+app.route("/wallet", unifiedWalletRoutes());
 app.route("/v1/manga", developerMangaApiRoutes());
 app.use("/admin/*", communityDb);
 app.route("/admin", createAdminRoutes());

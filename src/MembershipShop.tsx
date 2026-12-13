@@ -47,13 +47,43 @@ type DevKeyStatus = {
   key: { prefix: string; createdAt: number } | null;
 };
 
-type WalletResponse = {
-  ok: boolean;
-  paidPoints: number;
+type UnifiedEntitlement = {
+  productCode: "moji" | "cutout" | "proxy";
   tier: string;
-  member: boolean;
-  memberUntil: number;
-  orders: { orderId: string; tier: string; pointsCost: number; createdAt: number }[];
+  active: boolean;
+  expiresAt: number;
+};
+
+type UnifiedLedgerItem = {
+  id: string;
+  kind: string;
+  paidDelta: number;
+  bonusDelta: number;
+  balanceAfter: number;
+  note: string;
+  createdAt: number;
+};
+
+type UnifiedWalletResponse = {
+  storage: "supabase" | "r2_pending_migration";
+  paidBalance: number;
+  bonusBalance: number;
+  balance: number;
+  entitlements: Record<"moji" | "cutout" | "proxy", UnifiedEntitlement>;
+  orders: { id: string; productCode: string; skuCode: string; tier: string; pointsSpent: number; createdAt: number }[];
+  ledger: UnifiedLedgerItem[];
+  payments?: { afdianConfigured: boolean };
+};
+
+type TopupPack = { id: string; cny: number; points: number; label: string; badge: string };
+
+type TopupIntentState = {
+  intentId: string;
+  remark: string;
+  cny: number;
+  points: number;
+  checkoutUrl: string;
+  afdianConfigured: boolean;
 };
 
 const TIER_STYLES: Record<TierSpec["id"], { shell: string; badge: string; accent: string }> = {
@@ -83,10 +113,12 @@ const TIER_STYLES: Record<TierSpec["id"], { shell: string; badge: string; accent
 export function MembershipShop({ signedIn }: { signedIn: boolean }) {
   const [plans, setPlans] = useState<PlansResponse | null>(null);
   const [devStatus, setDevStatus] = useState<DevKeyStatus | null>(null);
-  const [walletInfo, setWalletInfo] = useState<WalletResponse | null>(null);
+  const [walletInfo, setWalletInfo] = useState<UnifiedWalletResponse | null>(null);
+  const [topupPacks, setTopupPacks] = useState<TopupPack[]>([]);
+  const [topupIntent, setTopupIntent] = useState<TopupIntentState | null>(null);
+  const [topupBusy, setTopupBusy] = useState(false);
   const [redeemingTier, setRedeemingTier] = useState<string | null>(null);
   const [newPlainKey, setNewPlainKey] = useState("");
-  const [receiptInput, setReceiptInput] = useState("");
   const [fulfillStatus, setFulfillStatus] = useState<{ busy?: boolean; notice?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -98,13 +130,13 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
     try {
       const [keyRes, walletRes] = await Promise.all([
         fetch("/api/membership/dev-keys", { credentials: "same-origin", cache: "no-store" }),
-        fetch("/api/membership/wallet", { credentials: "same-origin", cache: "no-store" }),
+        fetch("/api/wallet/me", { credentials: "same-origin", cache: "no-store" }),
       ]);
       if (keyRes.ok) {
         setDevStatus((await keyRes.json()) as DevKeyStatus);
       }
       if (walletRes.ok) {
-        setWalletInfo((await walletRes.json()) as WalletResponse);
+        setWalletInfo((await walletRes.json()) as UnifiedWalletResponse);
       }
     } catch {
       // ignore
@@ -117,29 +149,33 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
       return;
     }
     const cost = Math.round(tier.priceCny * (plans?.pointsPerCny ?? 10));
-    if (!confirm(`使用 ${cost} 实付积分立即开通墨页 ${tier.name} 会员（${plans?.membershipDays ?? 30} 天）？`)) {
+    if (!confirm(`使用 ${cost} 统一积分立即开通墨页 ${tier.name} 会员（${plans?.membershipDays ?? 30} 天，权益仅限墨页，与代理套餐独立）？`)) {
       return;
     }
     setRedeemingTier(tier.id);
     setFulfillStatus({});
     try {
-      const res = await fetch("/api/membership/redeem", {
+      const res = await fetch("/api/wallet/redeem", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier: tier.id, idempotencyKey: crypto.randomUUID() }),
+        body: JSON.stringify({
+          productCode: "moji",
+          skuCode: `moji_${tier.id}`,
+          idempotencyKey: crypto.randomUUID(),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
-        order?: { orderId: string };
-        paidPoints?: number;
+        orderId?: string;
+        balance?: number;
         error?: string;
       } | null;
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || "积分兑换失败");
       }
       setFulfillStatus({
-        notice: `开通成功（订单 ${data.order?.orderId ?? ""}）！已生效 ${tier.name} 档位，剩余 ${data.paidPoints ?? 0} 积分。`,
+        notice: `开通成功（订单 ${data.orderId ?? ""}）！已生效墨页 ${tier.name} 档位，统一钱包剩余 ${data.balance ?? 0} 积分。`,
       });
       await loadDevKeys();
     } catch (e) {
@@ -149,11 +185,77 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
     }
   };
 
+  const handleCreateAfdianTopup = async (packId: string) => {
+    if (!signedIn) {
+      window.location.hash = "#/account";
+      return;
+    }
+    setTopupBusy(true);
+    setFulfillStatus({});
+    try {
+      const res = await fetch("/api/wallet/topup/afdian", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packId }),
+      });
+      const data = (await res.json().catch(() => null)) as (TopupIntentState & { ok?: boolean; error?: string }) | null;
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "创建充值订单失败");
+      setTopupIntent(data);
+    } catch (e) {
+      setFulfillStatus({ error: e instanceof Error ? e.message : "创建充值订单失败" });
+    } finally {
+      setTopupBusy(false);
+    }
+  };
+
+  const handleCheckAfdianTopup = async () => {
+    if (!topupIntent) return;
+    setTopupBusy(true);
+    setFulfillStatus({});
+    try {
+      const res = await fetch("/api/wallet/topup/afdian/check", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intentId: topupIntent.intentId }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        status?: string;
+        pointsCredited?: number;
+        balance?: number;
+        message?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) throw new Error(data?.error || "查询失败");
+      if (data.status === "paid") {
+        setFulfillStatus({
+          notice: `爱发电充值已到账 +${data.pointsCredited ?? 0} 积分！当前统一余额：${data.balance ?? 0} 积分。`,
+        });
+        setTopupIntent(null);
+        await loadDevKeys();
+      } else {
+        setFulfillStatus({ notice: data.message || "尚未查询到已支付订单，请完成支付后稍候重试。" });
+      }
+    } catch (e) {
+      setFulfillStatus({ error: e instanceof Error ? e.message : "核验失败" });
+    } finally {
+      setTopupBusy(false);
+    }
+  };
+
   useEffect(() => {
     void fetch("/api/membership/plans", { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<PlansResponse>) : null))
       .then((d) => {
         if (d?.ok) setPlans(d);
+      })
+      .catch(() => {});
+    void fetch("/api/wallet/catalog", { cache: "no-store" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ topupPacks?: TopupPack[] }>) : null))
+      .then((d) => {
+        if (Array.isArray(d?.topupPacks)) setTopupPacks(d.topupPacks);
       })
       .catch(() => {});
   }, []);
@@ -182,7 +284,6 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || "凭证核销失败");
       }
-      setReceiptInput("");
       setFulfillStatus({
         notice: data.alreadyFulfilled
           ? `该订单凭证已核销，当前档位：${(data.tier ?? "").toUpperCase()}。`
@@ -268,27 +369,17 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
             Go · Plus · Pro 会员体系
           </h1>
           <p className="mt-1 text-sm text-ink-400">
-            解锁更高每日阅读额度、跨平台「好友免注册试读第 1 章」推荐链接，以及开发者漫画 REST API。与{" "}
-            <a
-              href="https://lilyco42.top/#/shop"
-              target="_blank"
-              rel="noreferrer"
-              className="text-[#E6C875] underline underline-offset-4"
-            >
-              lilyco42.top 商城
-            </a>{" "}
-            账号体系互通。
+            <strong className="text-ink-200">统一积分钱包 · 产品权益独立</strong>：只看漫画无需购买代理套餐，用 Lilyco 统一积分即可按需开通墨页阅读额度、好友免登试读链与开发者 API。
           </p>
         </div>
-        <a
-          href={plans?.shopUrl ?? "https://lilyco42.top/#/shop?tab=ecosystem"}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E6C875] via-[#D4AF37] to-[#C8A24B] px-4 text-sm font-bold text-[#141417] no-underline shadow-md transition hover:brightness-105"
+        <button
+          type="button"
+          onClick={() => document.getElementById("unified-topup")?.scrollIntoView({ behavior: "smooth" })}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E6C875] via-[#D4AF37] to-[#C8A24B] px-4 text-sm font-bold text-[#141417] shadow-md transition hover:brightness-105"
         >
-          前往统一钱包积分兑换
+          充值统一积分
           <ArrowUpRight size={15} />
-        </a>
+        </button>
       </div>
 
       {fulfillStatus.notice && (
@@ -312,25 +403,29 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D4AF37]/30 bg-[#1a1711] px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-ink-300">
-              当前实付积分余额：
+              Lilyco 统一积分余额：
               <strong className="ml-1 font-mono text-base text-[#E6C875]">
-                {walletInfo.paidPoints}
+                {walletInfo.balance}
               </strong>
-              <span className="ml-1 text-ink-400">（¥1 = 10 积分）</span>
+              <span className="ml-1 text-ink-400">
+                （实付 {walletInfo.paidBalance} / 赠送 {walletInfo.bonusBalance} · ¥1 = 10 积分）
+              </span>
             </span>
             <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-[11px] text-ink-200">
-              当前档位：{walletInfo.tier.toUpperCase()}
+              墨页：{walletInfo.entitlements.moji.tier.toUpperCase()}
+            </span>
+            <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-0.5 font-mono text-[10px] text-ink-400">
+              {walletInfo.storage === "supabase" ? "Supabase Postgres" : "R2 兜底（待建表）"}
             </span>
           </div>
-          <a
-            href="https://lilyco42.top/#/shop"
-            target="_blank"
-            rel="noreferrer"
+          <button
+            type="button"
+            onClick={() => void loadDevKeys()}
             className="inline-flex items-center gap-1 font-semibold text-[#E6C875] hover:underline"
           >
-            去 lilyco42.top 充值积分（支付宝 / 爱发电）
-            <ArrowUpRight size={13} />
-          </a>
+            <RefreshCw size={12} />
+            刷新余额
+          </button>
         </div>
       )}
 
@@ -419,29 +514,106 @@ export function MembershipShop({ signedIn }: { signedIn: boolean }) {
         })}
       </div>
 
-      {/* Manual Receipt Fulfillment Fallback */}
+      {/* Serverless Unified Points Top-Up (Afdian + Ledger) */}
       {signedIn && (
-        <section className="mt-6 rounded-2xl border border-white/10 bg-ink-850/70 p-4">
-          <div className="text-sm font-semibold text-ink-100">已有统一钱包兑换凭证？手动激活</div>
-          <p className="mt-1 text-xs text-ink-400">
-            在 lilyco42.top 兑换后通常会自动跳转并秒级激活；如跨设备兑换，可粘贴订单中的签名凭证手动核销。
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <input
-              value={receiptInput}
-              onChange={(e) => setReceiptInput(e.target.value)}
-              placeholder="粘贴 ECO 签名凭证…"
-              className="min-w-[200px] flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-ink-100 outline-none focus:border-[#E6C875]"
-            />
-            <button
-              type="button"
-              disabled={fulfillStatus.busy || !receiptInput.trim()}
-              onClick={() => void fulfillReceipt(receiptInput)}
-              className="inline-flex min-h-9 items-center rounded-lg bg-[#E6C875] px-4 text-xs font-bold text-[#141417] disabled:opacity-50"
-            >
-              {fulfillStatus.busy ? "核销中…" : "立即激活"}
-            </button>
+        <section id="unified-topup" className="mt-6 rounded-2xl border border-white/10 bg-ink-850/70 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-ink-100">
+                统一积分钱包充值（Serverless · Supabase 账本）
+              </div>
+              <p className="mt-1 text-xs text-ink-400">
+                充入的积分全站通用，可按需兑换墨页漫画、Cutout 或代理套餐，各产品权益互不捆绑。
+              </p>
+            </div>
+            <span className="rounded-full border border-[#D4AF37]/30 bg-[#D4AF37]/10 px-2.5 py-0.5 font-mono text-[11px] text-[#E6C875]">
+              ¥1 = 10 积分
+            </span>
           </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {(topupPacks.length > 0
+              ? topupPacks
+              : [
+                  { id: "pack_100", cny: 10, points: 100, label: "¥10 · 100 积分", badge: "轻享" },
+                  { id: "pack_200", cny: 20, points: 200, label: "¥20 · 200 积分", badge: "热门" },
+                  { id: "pack_500", cny: 50, points: 500, label: "¥50 · 500 积分", badge: "开发者" },
+                  { id: "pack_1000", cny: 100, points: 1000, label: "¥100 · 1,000 积分", badge: "全站通用" },
+                ]
+            ).map((pack) => (
+              <button
+                key={pack.id}
+                type="button"
+                disabled={topupBusy}
+                onClick={() => void handleCreateAfdianTopup(pack.id)}
+                className="flex flex-col items-start rounded-xl border border-white/10 bg-black/25 p-3 text-left transition hover:border-[#D4AF37]/50 hover:bg-[#1a1711] disabled:opacity-50"
+              >
+                <span className="text-[10px] font-semibold text-[#E6C875]">{pack.badge}</span>
+                <span className="mt-1 font-mono text-sm font-bold text-ink-100">{pack.points} 积分</span>
+                <span className="text-[11px] text-ink-400">¥{pack.cny} · 爱发电支付</span>
+              </button>
+            ))}
+          </div>
+
+          {topupIntent && (
+            <div className="mt-4 rounded-xl border border-[#D4AF37]/35 bg-[#1a1711] p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-[#E6C875]">
+                  充值订单已生成：{topupIntent.intentId}（¥{topupIntent.cny} → {topupIntent.points} 积分）
+                </div>
+                <span className="font-mono text-[11px] text-ink-400">
+                  支付备注码：{topupIntent.remark}
+                </span>
+              </div>
+              <p className="mt-1.5 text-ink-300">
+                点击下方按钮前往爱发电支付（请保持备注码不变），付款完成后点击「核验入账」或等待自动回调即可秒级到账。
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <a
+                  href={topupIntent.checkoutUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[#E6C875] px-4 font-bold text-[#141417] no-underline"
+                >
+                  前往爱发电支付 ¥{topupIntent.cny}
+                  <ArrowUpRight size={13} />
+                </a>
+                <button
+                  type="button"
+                  disabled={topupBusy}
+                  onClick={() => void handleCheckAfdianTopup()}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-white/20 bg-white/5 px-4 font-semibold text-ink-100 hover:bg-white/10 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} />
+                  {topupBusy ? "核验中…" : "我已完成支付，核验入账"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {walletInfo && walletInfo.ledger.length > 0 && (
+            <div className="mt-4 border-t border-white/10 pt-3">
+              <div className="text-xs font-semibold text-ink-300">最近积分流水</div>
+              <div className="mt-2 space-y-1.5">
+                {walletInfo.ledger.slice(0, 5).map((item) => {
+                  const delta = item.paidDelta + item.bonusDelta;
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-black/25 px-3 py-1.5 text-[11px]"
+                    >
+                      <span className="truncate text-ink-300">{item.note}</span>
+                      <span
+                        className={`shrink-0 font-mono font-semibold ${delta >= 0 ? "text-emerald-300" : "text-amber-300"}`}
+                      >
+                        {delta >= 0 ? `+${delta}` : delta} 积分（余 {item.balanceAfter}）
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 

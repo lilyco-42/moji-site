@@ -1,5 +1,5 @@
 import {isPaidTier, ledger} from "./reading";
-import {mutateServerlessWallet} from "./membership";
+import {creditUnifiedWallet} from "./unified-wallet";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { readLoginDevice } from "./login-device";
@@ -50,22 +50,26 @@ export function createAdminRoutes() {
   });
   router.post("/users/:id/points",async c=>{
     const id=c.req.param("id");
-    if(!validSocialUserId(id)||!c.env.WISHES||!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(id).first())
+    if(!validSocialUserId(id)||!await c.env.DB.prepare("SELECT 1 FROM social_users WHERE id=?").bind(id).first())
       return c.json({error:"账号不存在"},404);
-    const body=await c.req.json().catch(()=>null) as {delta?:unknown;note?:unknown}|null;
+    const body=await c.req.json().catch(()=>null) as {delta?:unknown;note?:unknown;refId?:unknown;kind?:unknown}|null;
     const delta=typeof body?.delta==="number"&&Number.isInteger(body.delta)&&body.delta!==0&&Math.abs(body.delta)<=1000000?body.delta:0;
     const note=typeof body?.note==="string"&&body.note.trim()?body.note.trim().slice(0,120):"管理员积分调整";
+    const refId=typeof body?.refId==="string"&&body.refId.trim()?body.refId.trim().slice(0,80):`adm:${crypto.randomUUID()}`;
+    const kind=body?.kind==="migrate"?"migrate":"adjust";
     if(!delta)return c.json({error:"积分变动值无效"},400);
-    const paidPoints=await mutateServerlessWallet(c.env.WISHES,id,w=>{
-      const next=w.paidPoints+delta;
-      if(next<0)throw new Error("negative_balance");
-      w.paidPoints=next;
-      w.ledger=[{id:"ADM-"+crypto.randomUUID().slice(0,8).toUpperCase(),delta,kind:"adjust" as const,note,createdAt:Date.now()},...w.ledger].slice(0,80);
-      return {changed:true,result:next};
-    }).catch(()=>null);
-    if(paidPoints===null)return c.json({error:"余额不能为负"},400);
-    await c.env.WISHES.put("reader-admin/v1/"+crypto.randomUUID(),JSON.stringify({actor:c.get("admin").id,subject:id,delta,note,at:Date.now()}));
-    return c.json({ok:true,userId:id,paidPoints});
+    const res=await creditUnifiedWallet(c.env,{
+      userId:id,
+      paidDelta:delta,
+      kind,
+      refType:"admin",
+      refId,
+      note,
+    });
+    if(c.env.WISHES){
+      await c.env.WISHES.put("reader-admin/v1/"+crypto.randomUUID(),JSON.stringify({actor:c.get("admin").id,subject:id,delta,note,refId,storage:res.storage,at:Date.now()}));
+    }
+    return c.json({ok:true,userId:id,paidPoints:res.paidBalance,balance:res.balance,storage:res.storage,duplicated:res.duplicated});
   });
   router.get("/users",async c=>{
     const page=readPage(c.req.query("page")), q=(c.req.query("q")??"").trim();
