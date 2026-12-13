@@ -69,3 +69,10 @@ assert.equal(respectsMixedSearch("漫画 abc123","漫画 ABC123"),true);
 const externalTitles=JSON.parse((await import("node:fs")).readFileSync(new URL("../shared/search-source-titles.json",import.meta.url),"utf8"));
 assert.equal(externalTitles["shingeki no kyojin"],"attack on titan");
 assert.equal(externalTitles["sousou no frieren"],"frieren");
+
+const {coverUrl}=await import("../src/data.ts");
+for(const src of ["kitsu-17","/covers/kitsu-17.avif","https://media.lilyco42.top/covers/kitsu-17.avif"]){
+  assert.equal(coverUrl(src),"/covers/kitsu-17.avif?reader=1");
+  assert.equal(coverUrl(coverUrl(src)),coverUrl(src));
+}
+assert.equal(coverUrl("/api/md/img/u_token"),"/api/md/img/u_token");

@@ -558,17 +558,13 @@ export async function localSearchWords(query: string, limit = 40): Promise<Entry
   return result;
 }
 // 媒体走同源鉴权，旧域名仅用于解析目录里的路径。
-// 站内相对路径（/pages/**、/covers/**）统一补上媒体域，已经是绝对地址的原样返回；
-// 裸 stem（kitsu-123）按封面约定拼成 /covers/<stem>.avif。
-export const MEDIA_BASE = "";
-
+// The former /covers/* 301 was immutable for one year. Give authenticated
+// covers their own cache key, including on devices that saved the redirect.
 export const coverUrl = (stem: string): string => {
-  if(stem.startsWith("https://media.lilyco42.top/covers/"))return new URL(stem).pathname;
-  if (stem.startsWith("http://") || stem.startsWith("https://")) return stem;
-  // /api/** 是本站函数（漫蛙封面与页图都走 /api/md/img 代理），不能拼媒体域。
-  if (stem.startsWith("/api/")) return stem;
-  if (stem.startsWith("/")) return MEDIA_BASE + stem;
-  return `${MEDIA_BASE}/covers/${stem}.avif`;
+  const path = stem.startsWith("https://media.lilyco42.top/covers/")
+    ? new URL(stem).pathname
+    : stem.startsWith("/") || /^https?:/.test(stem) ? stem : "/covers/" + stem + ".avif";
+  return path.startsWith("/covers/") ? path.split(/[?#]/, 1)[0] + "?reader=1" : path;
 };
 
 export const sourceLabel = (source: string): string =>

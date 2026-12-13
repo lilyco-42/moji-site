@@ -13,7 +13,7 @@ export function RelatedWorks({id}:{id:string}) {
     setFeed(null);
     if(!valid.test(id))return;
     const abort=new AbortController();
-    void fetch("/api/recommendations/related/"+encodeURIComponent(id),{credentials:"omit",signal:abort.signal})
+    void fetch("/api/recommendations/related/"+encodeURIComponent(id),{credentials:"same-origin",signal:abort.signal})
       .then(async r=>r.ok?await r.json() as Feed:null)
       .then(x=>{if(!abort.signal.aborted&&x&&Array.isArray(x.items)&&Array.isArray(x.topics))setFeed(x);})
       .catch(()=>{});

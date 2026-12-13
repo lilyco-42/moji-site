@@ -1,3 +1,4 @@
+import {coverUrl} from "./data";
 import { useEffect, useState, type FormEvent } from "react";
 import { BookOpen, Sparkles } from "lucide-react";
 import { CommunitySection } from "./Social";
@@ -22,7 +23,7 @@ function coverSrc(raw?: string) {
     const url = new URL(raw, window.location.origin);
     if (url.username || url.password || url.port && url.origin !== window.location.origin) return undefined;
     return (url.origin === window.location.origin || url.origin === "https://media.lilyco42.top") && url.pathname.startsWith("/covers/")
-      ? url.pathname : undefined;
+      ? coverUrl(url.pathname) : undefined;
   } catch { return undefined; }
 }
 
