@@ -1,10 +1,14 @@
 import {Daily} from "./Reading";
 import rules from "../shared/reading.json";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, Reply, UserRound } from "lucide-react";
 
 import { api, type User, type useSocialAccount } from "./social-session";
+
+const EmbeddedSponsorHub = lazy(() =>
+  import("./MembershipShop").then((x) => ({ default: x.MembershipShop })),
+);
 type Comment = {id:string;body:string;username:string;createdAt:number;mine:boolean;replyTo?:{id:string|null;username:string|null}|null};
 type WorkState = {liked:boolean;favorited:boolean;likes:number;comments:Comment[]};
 type Saved = {id:string;title:string;href:string};
@@ -208,6 +212,11 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
           )}
           {err && <p role="alert" className="mt-3 text-[12px] text-[#f2a4a4]">{err}</p>}
         </form>
+      )}
+      {user && (
+        <Suspense fallback={null}>
+          <EmbeddedSponsorHub signedIn embedded />
+        </Suspense>
       )}
       {user && <CommunitySection title="登录设备记录">
         <p className={muted}>{loginDevice ? [loginDevice.kind,loginDevice.system,loginDevice.browser,new Date(loginDevice.loggedAt*1000).toLocaleString("zh-CN")].join(" · ") : "暂无主动保存的登录设备信息。"}</p>

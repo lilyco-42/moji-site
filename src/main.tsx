@@ -4,7 +4,7 @@ import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo,
 import type { ReactNode } from "react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Crown, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, Share2, X } from "lucide-react";
+import { Sparkles, AtSign, BookOpen, Bookmark, ChevronRight, Flame, Gift, ImageOff, Inbox, Library, Loader2, PanelLeft, Search, Share2, X } from "lucide-react";
 import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdFind, mdLangLabel, rememberEntries, searchWithFallbackDetail, sourceLabel, trending } from "./data";
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { loadResume } from "./Reader";
@@ -113,9 +113,7 @@ export function App() {
     return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
       <div className="flex items-center justify-between px-4 pt-12">
         <div className="flex items-center gap-2 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
-        <a href="#/membership" className="inline-flex items-center gap-1 rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-3 py-1 text-xs font-semibold text-[#E6C875] no-underline">
-          <Crown size={13} /> Go / Plus / Pro 会员
-        </a>
+        <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-400">免费 · 无广</span>
       </div>
       <AccountView account={account}/>
     </main>;
@@ -471,8 +469,7 @@ function Rail({
           </button>
           <a href="#/recommend" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Sparkles size={15} aria-hidden="true" />为你推荐</a>
           <a href="#/rank" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Flame size={15} aria-hidden="true" />热度榜</a>
-          <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏与签到</a>
-          <a href="#/membership" className="mt-1 flex w-full items-center gap-2 rounded-xl border border-[#D4AF37]/25 bg-[#D4AF37]/10 px-3 py-2 text-sm font-medium text-[#E6C875] transition hover:bg-[#D4AF37]/15"><Crown size={15} aria-hidden="true" />会员与 API</a>
+          <a href="#/account" className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-300 transition hover:bg-white/10"><Bookmark size={15} aria-hidden="true" />我的收藏 · 账户</a>
         </div>
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -1236,7 +1233,7 @@ function SeriesView({
           {shareState.error && (
             <p className="mt-2 text-xs text-amber-300" role="alert">
               {shareState.error}{" "}
-              <a href="#/membership" className="underline">去查看 Go / Plus / Pro 会员</a>
+              <a href="#/account" className="underline">前往我的账户</a>
             </p>
           )}
           {!series && md && (

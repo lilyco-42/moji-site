@@ -755,6 +755,8 @@ const ALLOWED_WALLET_ORIGINS = new Set([
   "https://moji.lilyco42.top",
   "https://lilyco42.top",
   "https://cutout.lilyco42.top",
+  "https://lain42.top",
+  "https://dev.lain42.top",
   "https://moji-1cx.pages.dev",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
