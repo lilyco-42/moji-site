@@ -11,7 +11,7 @@ export function knownMirroredKitsuCover(workId:string,proposed:string|null):stri
   const id=kitsuCoverIdentifier.exec(workId)?.[1];
   const confirmed=verifiedKitsuCover(workId);
   if(confirmed)return confirmed;
-  if(id&&proposed&&proposed==="/covers/kitsu-"+id+".avif"&&!mirror.has(Number(id)))return null;
+  if(id&&proposed&&proposed.split("?")[0]==="/covers/kitsu-"+id+".avif"&&!mirror.has(Number(id)))return null;
   return proposed;
 }
 async function officialKitsu(id:string):Promise<string|null>{
@@ -36,7 +36,7 @@ export function resolveSearchCover(id:string):Promise<string|null>{
   const value=new Promise<string|null>(resolve=>{
     queue.push(()=>{
       active++;
-      const fromEdge=()=>fetch("/api/catalog-cover/"+encodeURIComponent(id),{credentials:"omit",signal:AbortSignal.timeout(4500),referrerPolicy:"no-referrer"})
+      const fromEdge=()=>fetch("/api/catalog-cover/"+encodeURIComponent(id),{credentials:"same-origin",signal:AbortSignal.timeout(4500),referrerPolicy:"no-referrer"})
         .then(async r=>{
           if(!r.ok)return null;
           const j=await r.json() as {cover?:unknown;restricted?:unknown};

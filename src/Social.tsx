@@ -96,7 +96,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
         void account.refresh();
       }
       else {
-        const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&account.emailEnabled?{email}:{}),...(!register&&recordDevice?{recordDevice:true}:{})});
+        const d=await api<{user:User;emailEnabled?:boolean;verificationSent?:boolean}>("/api/account/"+(register?"register":"login"),"POST",{username,password,...(register&&(account.emailEnabled||account.problem)?{email}:{}),...(!register&&recordDevice?{recordDevice:true}:{})});
         account.setUser(d.user);
         if(register&&d.emailEnabled){setEmailNote(d.verificationSent?"验证码已发出。":"账号已创建，邮件未发出，请在下方重试。");}
         void account.refresh();
@@ -123,6 +123,10 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
       <p className="mt-1 text-sm text-ink-400">
         {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后才能搜索、阅读和参与社区。"}
       </p>
+      {account.problem && <div className="mt-4 rounded-xl border border-white/20 p-3 text-sm">
+        <p role="alert">{account.problem}</p>
+        <button type="button" className={button+" mt-2"} onClick={()=>void account.refresh()}>重试</button>
+      </div>}
       {user&&<Daily/>}
       {account.lilycoEnabled && location.hostname === "moji.lilyco42.top" && (
         <div className="mt-5 space-y-2">
@@ -183,7 +187,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
                 密码
                 <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} required minLength={12} maxLength={128} />
               </label>
-              {register && account.emailEnabled && <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
+              {register && (account.emailEnabled || account.problem) && <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
               {register && <p className="text-[12px] text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
               {!register && <label className="flex items-start gap-2 text-[12px] text-ink-300">
                 <input className="mt-0.5" type="checkbox" checked={recordDevice} onChange={e=>setRecordDevice(e.target.checked)}/>

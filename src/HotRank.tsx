@@ -29,7 +29,7 @@ export function HotRank() {
     const load = async () => {
       try {
         const res = await fetch("/api/social/rank?period=" + period, {
-          credentials: "omit",
+          credentials: "same-origin",
           signal: controller.signal,
         });
         if (!res.ok) throw new Error("rank unavailable");

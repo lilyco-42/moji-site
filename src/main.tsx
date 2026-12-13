@@ -13,8 +13,7 @@ import { useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
 
-const AccountView = lazy(() => import("./Social").then(module => ({default: module.AccountView})));
-const WorkSocial = lazy(() => import("./Social").then(module => ({default: module.WorkSocial})));
+import { AccountView, WorkSocial } from "./Social";
 const RequestView=lazy(()=>import("./Request").then(x=>({default:x.RequestView})));
 const InboxView=lazy(()=>import("./Inbox").then(x=>({default:x.InboxView})));
 const AliasesView=lazy(()=>import("./Aliases").then(x=>({default:x.AliasesView})));
@@ -70,13 +69,9 @@ const emptyReadable: Readable = {generated_at:"", pages:0, series:[]};
 export function App() {
   const account = useSocialAccount();
   if (account.loading) return <p role="status" className="pt-24 text-center">正在检查登录状态…</p>;
-  if (account.unavailable) return <main className="mx-auto max-w-md px-5 py-24 text-center">
-    <p role="alert">账号服务暂时无法连接。请稍后重试，已保存的阅读记录不受影响。</p>
-    <button className="mt-4 min-h-11 rounded-full border border-white/20 px-5" onClick={()=>void account.refresh()}>重试</button>
-  </main>;
   if (!account.user) return <main className="mx-auto max-w-lg pb-[env(safe-area-inset-bottom)]">
     <div className="flex items-center gap-2 px-4 pt-12 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
-    <Suspense fallback={<p role="status">正在载入登录页…</p>}><AccountView account={account}/></Suspense>
+    <AccountView account={account}/>
   </main>;
   return <LibraryApp key={account.user.id} account={account}/>;
 }
