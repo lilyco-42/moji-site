@@ -9,7 +9,15 @@ import { coverUrl, detail, loadFallback, loadHot, loadReadable, lookupEntry, mdF
 import type { Entry, MdSeries, Readable, ReadableSeries } from "./data";
 import { loadResume } from "./Reader";
 import { MangaReader, loadMdResume } from "./MangaReader";
-import { clearReadingHistory, loadReadingHistory, removeReadingHistory, subscribeReadingHistory, type ReadingHistoryEntry } from "./reading-history";
+import {
+  clearReadingHistory,
+  hydrateMissingHistoryMeta,
+  loadReadingHistory,
+  patchReadingHistoryMeta,
+  removeReadingHistory,
+  subscribeReadingHistory,
+  type ReadingHistoryEntry,
+} from "./reading-history";
 import { useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
@@ -351,6 +359,9 @@ function Rail({
     () => loadReadingHistory(readable?.series),
     [readable?.series, historyVersion],
   );
+  useEffect(() => {
+    void hydrateMissingHistoryMeta(history);
+  }, [history]);
   const shown = needle
     ? history.filter(
         (entry) =>
@@ -581,6 +592,9 @@ function Home({
     () => (term ? [] : loadReadingHistory(readable.series)),
     [readable.series, term, historyVersion],
   );
+  useEffect(() => {
+    if (readingHistory.length > 0) void hydrateMissingHistoryMeta(readingHistory);
+  }, [readingHistory]);
   const readableMatches = useMemo(() => {
     const needle = term.toLowerCase();
     return needle ? readable.series.filter((item) =>
@@ -1062,6 +1076,11 @@ function SeriesView({
     (record?.cover ? coverUrl(String(record.cover)) : entry?.[4] ? coverUrl(entry[4]) : null) ??
     md?.cover ??
     null;
+  useEffect(() => {
+    if (title && title !== id) {
+      patchReadingHistoryMeta(id, title, cover);
+    }
+  }, [id, title, cover]);
   const year = (record?.year as number | undefined) ?? entry?.[2] ?? 0;
   const popularity = (record?.popularity as number | undefined) ?? entry?.[3] ?? 0;
   const source = (record?.source as string | undefined) ?? entry?.[5] ?? "kitsu";
