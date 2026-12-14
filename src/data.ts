@@ -1,5 +1,6 @@
 import sourceTitles from "../shared/search-source-titles.json" with { type: "json" };
 import {normalizeSearchText,searchWords,respectsMixedSearch} from "../shared/search-text.ts";
+import {charOverlap as cjkOverlap, cjkAnagramOverlap} from "../shared/search-score.ts";
 import {readableAliasRows} from "../shared/readable-search.ts";
 import queryAliases from "../shared/search-aliases.json" with { type: "json" };
 // 站点数据层：优先走 Pages Functions + D1（/api/*），失败时退回静态 catalog.json。
@@ -415,23 +416,6 @@ const cjkGrams = (text: string): string[] => {
   return out;
 };
 
-// 字符多重集重合度：真名《欺妻复妻欺》与查询《欺妻复欺妻》字全同只是顺序不同 → 1.0
-const cjkOverlap = (query: string, title: string): number => {
-  const wanted = query.replace(/[^\u4e00-\u9fff]/g, "").split("");
-  if (!wanted.length) return 0;
-  const pool = new Map<string, number>();
-  for (const char of title.replace(/[^\u4e00-\u9fff]/g, "")) pool.set(char, (pool.get(char) ?? 0) + 1);
-  let hit = 0;
-  for (const char of wanted) {
-    const left = pool.get(char) ?? 0;
-    if (left > 0) {
-      hit += 1;
-      pool.set(char, left - 1);
-    }
-  }
-  return hit / wanted.length;
-};
-
 const cjkCandidates = async (query: string, cap = 48): Promise<Posting[]> => {
   const grams = cjkGrams(query);
   if (!grams.length) return [];
@@ -483,7 +467,7 @@ export async function localSearchCjk(query: string, limit = 40): Promise<Entry[]
       const entry = list[index];
       if (!entry || seen.has(entry[0])) continue;
       seen.add(entry[0]);
-      const overlap = cjkOverlap(query, entry[1]);
+      const overlap = Math.max(cjkOverlap(query, entry[1]), cjkAnagramOverlap(query, entry[1]));
       if (overlap < 0.5) continue;
       scored.push({ entry, score: overlap * 1000 + (entry[1] === query ? 500 : 0) });
     }

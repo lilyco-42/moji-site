@@ -7,6 +7,7 @@ import aliasCatalogue from "../../shared/search-alias-catalogue.json" with { typ
 import { verifiedKitsuCover } from "../../shared/kitsu-cover.ts";
 import { fetchCoverSource, coverIdentifier, kitsuCover, mangaDexArtwork, safeManwaCover } from "./_lib/catalog-cover";
 import { keepSearchCovers, softDeadline, sufficientLocal } from "./_lib/search-deadline";
+import { charOverlap, cjkAnagramOverlap, mwScore } from "../../shared/search-score.ts";
 import { openSocialPostgres } from "./_lib/social-postgres";
 import type { MiddlewareHandler } from "hono";
 import { createAuthRoutes } from "./_lib/social-auth";
@@ -605,17 +606,11 @@ const mwLocalSearch = async (context: Context, query: string, limit: number): Pr
   if (needle.length < 2) return [];
   const snapshot = await mwSnapshot(context);
   if (!snapshot) return [];
-  const cjk = hasCjk(query);
   const scored: { item: MwSnapshotItem; score: number }[] = [];
   for (const item of snapshot.items) {
-    const title = item.title.toLowerCase();
-    let score = 9;
-    if (title === needle) score = 0;
-    else if (title.startsWith(needle)) score = 1;
-    else if (title.includes(needle)) score = 2;
-    else if (cjk && charOverlap(query, item.title) >= 0.999) score = 1;
-    else if (cjk && charOverlap(query, item.title) >= 0.75) score = 3;
-    else if (item.author && item.author.toLowerCase().includes(needle)) score = 4;
+    // 与全量索引、上游结果共用同一套打分：标题贴合度 + 字符重合/同字异序。
+    let score = mwScore(query, item.title);
+    if (score >= 9 && item.author && item.author.toLowerCase().includes(needle)) score = 4;
     // 衍生品降权：搜「灌篮高手」时原画集、同人本、汉化组改图不该压过正传。
     if (score < 9 && DERIVATIVE.test(item.title) && item.title.toLowerCase() !== needle) score += 2;
     // 同人本特征：顿号串多个 CP/场景、带 × 的配对、或标题长到不像书名
@@ -1472,38 +1467,6 @@ const mwJson = async <T>(path: string): Promise<T | null> => {
 
 // 上游搜索是全文匹配，弱相关结果很多（搜"欺妻复欺妻"会带出"犬大欺主"）。
 // 中文没有词边界，用「字符多重集」比较：真名《欺妻复妻欺》与查询《欺妻复欺妻》
-// 字完全相同只是顺序不同，字符重合度 1.0，能认出来。
-const cjkChars = (value: string): string[] => value.replace(/[^\u4e00-\u9fff]/g, "").split("");
-const charOverlap = (query: string, title: string): number => {
-  const a = cjkChars(query);
-  if (!a.length) return 0;
-  const pool = new Map<string, number>();
-  for (const char of cjkChars(title)) pool.set(char, (pool.get(char) ?? 0) + 1);
-  let hit = 0;
-  for (const char of a) {
-    const left = pool.get(char) ?? 0;
-    if (left > 0) {
-      hit += 1;
-      pool.set(char, left - 1);
-    }
-  }
-  return hit / a.length;
-};
-
-// 0 完全同名 / 1 前缀或同字异序 / 2 包含 / 3 字符重合 ≥ 0.75 / 9 丢掉
-const mwScore = (query: string, title: string): number => {
-  const q = query.trim().toLowerCase();
-  const t = title.trim().toLowerCase();
-  if (!q || !t) return 9;
-  if (q === t) return 0;
-  if (t.startsWith(q)) return 1;
-  if (t.includes(q)) return 2;
-  const overlap = charOverlap(query, title);
-  if (overlap >= 0.999) return 1;
-  if (overlap >= 0.75) return 3;
-  return 9;
-};
-
 const mwSearch = async (keyword: string, requireSource = false): Promise<MwHit[]> => {
   const term = keyword.trim();
   if (term.length < 2) return [];
@@ -1921,7 +1884,7 @@ app.get("/md/find", async (context) => {
       const prefix = valueKey.startsWith(queryKey);
       const contained = valueKey.includes(queryKey) && value.length <= mwTitle.length + 6 && !/[\[【(（]/.test(value);
       // 同字异序也要留：「欺妻复欺妻」→「欺妻复妻欺」是同一部，字序被改过。
-      const reordered = charOverlap(mwTitle, value) >= 0.999 && value.length <= mwTitle.length + 2;
+      const reordered = (charOverlap(mwTitle, value) >= 0.999 || cjkAnagramOverlap(mwTitle, value) >= 0.999) && value.length <= mwTitle.length + 2;
       return exact || prefix || contained || reordered;
     };
     const keep = (candidate: string) => DERIVATIVE.test(candidate) === wantsDerivative && likeMain(candidate);

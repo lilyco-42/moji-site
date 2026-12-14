@@ -177,6 +177,7 @@ export const anagramScan = (
   // 100% 重合（`龙珠超`、`水龙珠的传说`），反而把正传挤下去。
   if (length < 3) return;
   const stamps = new Int32Array(0x10000);
+  const distinct = [...new Set(codes)];
   let generation = 0;
   const { text, titleStarts, titleEnds, count } = index;
   for (let position = 0; position < count; position += 1) {
@@ -186,21 +187,28 @@ export const anagramScan = (
     if (Math.abs(to - from - length) > 2) continue;
     generation += 1;
     let titleCjk = 0;
+    let titleDistinct = 0;
     for (let index2 = from; index2 < to; index2 += 1) {
       const code = text.charCodeAt(index2);
       if (isCjkCode(code)) {
-        stamps[code] = generation;
+        if (stamps[code] !== generation) {
+          stamps[code] = generation;
+          titleDistinct += 1;
+        }
         titleCjk += 1;
       }
     }
-    if (!titleCjk) continue;
-    // 分母取「查询字数」与「标题汉字数」的较大者。早前只用查询字数当分母，
-    // 于是「Re:从零开始」（汉字部分只有 4 字）能 100% 命中「从零开始做男友」，
-    // 把真正的《Re:从零开始的异世界生活》挤到后面 —— 那是包含关系，不是异序。
-    const denominator = titleCjk > length ? titleCjk : length;
+    if (!titleCjk || Math.abs(titleCjk - length) > 2) continue;
+    if (Math.abs(titleDistinct - distinct.length) > 2) continue;
+    // 与 shared/search-score.ts 的 cjkAnagramOverlap 同一套口径：
+    // 既看查询字在标题里的出现比例，也看查询的不同字被覆盖的比例。
+    // 后者防止『妻妻复妻妻』靠重复的「妻」命中『巨乳人妻』（出现比例 4/5，
+    // 但不同字「妻/复」只覆盖一半）。
     let hit = 0;
     for (let index2 = 0; index2 < length; index2 += 1) if (stamps[codes[index2]!] === generation) hit += 1;
-    const overlap = hit / denominator;
+    let covered = 0;
+    for (let index2 = 0; index2 < distinct.length; index2 += 1) if (stamps[distinct[index2]!] === generation) covered += 1;
+    const overlap = Math.min(hit / length, covered / distinct.length);
     if (overlap >= threshold) visit(position, overlap);
   }
 };
