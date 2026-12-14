@@ -3,10 +3,9 @@ import {writeFile, mkdir} from 'node:fs/promises'
 import {dirname} from 'node:path'
 
 export async function object(bucket, key, value) {
-  const account=process.env.CLOUDFLARE_ACCOUNT_ID
-  const token=process.env.CLOUDFLARE_API_TOKEN
-  if(!account || !token) throw Error('Missing R2 configuration')
-  const url='https://api.cloudflare.com/client/v4/accounts/'+account+'/r2/buckets/'+bucket+'/objects/'+key
+  const token=process.env.MOJI_ARCHIVE_KEY
+  if(!token) throw Error("Missing archive key")
+  const url="https://moji.lilyco42.top/api/archive-store/"+bucket+"/"+key
   for(let i=0;i<4;i++){
     const response=await fetch(url,{
       redirect:'error',signal:AbortSignal.timeout(30000),

@@ -1,3 +1,4 @@
+import { archiveStore } from "./api/_lib/archive-store";
 import { getSocialUser } from "./api/_lib/social-auth";
 import { openSocialPostgres } from "./api/_lib/social-postgres";
 import { safeManwaCover } from "./api/_lib/catalog-cover";
@@ -7,6 +8,7 @@ import { recordSampledHit } from "./api/_lib/site-quota";
 import rules from "../shared/reading.json" with { type: "json" };
 
 type Env = {
+  MOJI_ARCHIVE_KEY?: string;
   DB: D1Database;
   WISHES: R2Bucket;
   BOOKS: R2Bucket;
@@ -207,6 +209,7 @@ async function reader(ctx: Ctx, user: string, url: URL) {
 export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
+  if (path.startsWith("/api/archive-store/")) return archiveStore(ctx.request, ctx.env, path.slice("/api/archive-store/".length));
   if (path === "/api/offline-index" && ctx.request.method === "GET") {
     const index = await ctx.env.WISHES.get("offline/index.json");
     if (!index) return fail(503, "离线清单暂不可用");
