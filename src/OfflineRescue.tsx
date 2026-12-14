@@ -136,6 +136,16 @@ export function OfflineRescue({
             <ArrowUpRight size={12} />
           </a>
         </div>
+        <h2 className="mt-4 font-semibold text-sm">如何把漫画放进书架</h2>
+        <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm leading-6 text-ink-200">
+          <li>下载墨页。Windows 选 MSI，Linux 选 AppImage 并允许执行，macOS 选 DMG，安卓选 ARM64 APK。请核对发布页的版本和签名说明。</li>
+          <li>点击下方「夸克转存」，在夸克选择「保存到网盘」，再把 CBZ 下载到设备。转存后仍要下载，无需解压。</li>
+          <li>使用墨页 0.1.4 及以上版本，按设备导入。
+            <p><strong>电脑</strong>　将 Moji- 开头的漫画放在系统下载目录，或把漫画放进下载目录下的 Moji 文件夹，回到书架自动导入。请保留原文件。</p>
+            <p><strong>安卓</strong>　点「选择漫画文件」，或新建漫画子文件夹并点「授权漫画文件夹」→「使用此文件夹」→「允许」。之后回到应用会自动复制新增的漫画，可随时取消授权。</p>
+          </li>
+          <li>点击封面开始阅读。没有看到新书时点「扫描并导入」。旧版电脑端可用「从目录批量导入」，粘贴漫画目录路径后扫描、勾选、导入。</li>
+        </ol>
       </section>
 
       {/* 2. Quark Offline CBZ Archives */}
