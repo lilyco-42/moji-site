@@ -29,6 +29,5 @@ jobs:
       - name: Sync weekly chart and curated books
         env:
           KUAKE_COOKIE: ${{ secrets.KUAKE_COOKIE }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MOJI_ARCHIVE_KEY: ${{ secrets.MOJI_ARCHIVE_KEY }}
         run: node offline/sync.mjs --cloud --hot --publish miss-lonely

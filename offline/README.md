@@ -8,6 +8,6 @@
 
 ## GitHub 托管归档
 
-Offline archives 仅从 main 运行，每六小时检查一次。archive 环境的 KUAKE_COOKIE 仅在同步步骤使用，过期后用 gh secret set KUAKE_COOKIE --env archive 通过标准输入更新。复用 Cloudflare 仓库密钥，需要读取 moji-pages、读写 moji-wishes。手动运行 gh workflow run archive.yml 即可补跑。不要同时启用本地发布定时器。
+Offline archives 仅从 main 运行，每六小时检查一次。archive 环境的 KUAKE_COOKIE 仅在同步步骤使用，过期后用 gh secret set KUAKE_COOKIE --env archive 通过标准输入更新。MOJI_ARCHIVE_KEY 由 Pages 和 archive 环境共享，仅开放 shared/archive-allowed.json 中的图像读取与归档清单。手动运行 gh workflow run archive.yml 即可补跑。不要同时启用本地发布定时器。
 
 公开的 /api/offline-index 只包含作品元数据和转存链接。R2 的 offline/v1/ 保存各书清单摘要，更新图片时应同时更新书目内的页面路径或版本。撤销分享后移除相应登记并重新运行。任务只处理精选和周榜中的许可作品，不上传个人阅读记录。

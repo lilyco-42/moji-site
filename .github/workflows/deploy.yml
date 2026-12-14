@@ -39,6 +39,7 @@ jobs:
           python3 scripts/reading-config.py && git diff --exit-code -- shared/reading.json
           node scripts/test-reader-gate.mjs
           node scripts/test-archive-week.mjs
+          node scripts/test-archive-store.mjs
           node scripts/test-admin-access.mjs
           node scripts/test-social-moderation.mjs
           node scripts/test-comment-replies.mjs
