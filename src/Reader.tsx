@@ -1,3 +1,4 @@
+import {PageSlot} from "./PageSlot";
 import { Offline } from "./Offline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
@@ -236,9 +237,9 @@ export function Reader({ series, chapterId, onBack, onChapter }: Props) {
               // 长章节首屏只排前几页；contain-intrinsic-size 按页图常见的 1200:2200 比例先占位（宽屏封顶 1362px、窄屏随宽度缩放），滚动条不会跳。
               style={{ contentVisibility: "auto", containIntrinsicSize: "auto min(1362px, 183vw)", scrollMarginTop: "64px" }}
             >
-              <ReaderImage page={page} eager={position === target}
+              <PageSlot priority={position === target}><ReaderImage page={page} eager={position === target}
                 alt={`${series.title} ${chapter.title} 第 ${position + 1} 页`}
-                />
+                /></PageSlot>
             </div>
           ))}
         </div>
@@ -305,6 +306,7 @@ function ReaderImage({page, alt, eager}: {
   return (
     <img
       src={src}
+      style={{aspectRatio:"auto 5 / 7"}}
       alt={alt}
       loading={eager ? "eager" : "lazy"}
       fetchPriority={eager ? "high" : "auto"}

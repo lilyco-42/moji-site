@@ -281,7 +281,7 @@ function LibraryApp({account}:{account:ReturnType<typeof useSocialAccount>}) {
     }
     // 非本地扫描作品：走 Weeb Central 在线试读，页图由 /api/md/img/* 代理。
     return (
-      <MangaReader
+      <MangaReader key={JSON.stringify([route.id,route.chapter])}
         seriesId={route.id}
         seriesTitle={lookupEntry(route.id)?.[1] ?? ""}
         chapterId={route.chapter}
@@ -1084,6 +1084,8 @@ function SeriesView({
   const [record, setRecord] = useState<Record<string, unknown> | null>(null);
   // 非本地扫描作品：去在线源（Weeb Central）反查可读章节，命中就能在线试读。
   const [md, setMd] = useState<MdSeries | null>(null);
+  const [offset,setOffset]=useState(0);
+  const batch=60;
   const [mdTried, setMdTried] = useState(false);
   // 目录条目按需加载：首页不再预拉整份 catalog-lite（467 KB），只有真的打开一部
   // 没有可读正文的作品时才去取一次，同一会话内复用。
@@ -1117,6 +1119,7 @@ function SeriesView({
     mdFind(id, title)
       .then((next) => {
         if (!alive) return;
+        setOffset(0);
         setMd(next);
         setMdTried(true);
       })
@@ -1174,7 +1177,7 @@ function SeriesView({
   };
   const pages = series?.chapters.reduce((sum, chapter) => sum + chapter.pageCount, 0) ?? 0;
 
-  if (!entry && !series && !record) {
+  if (!entry && !series && !record && !md) {
     return <div className="mx-auto max-w-2xl px-4 py-20 text-center text-sm text-ink-400">正在读取…</div>;
   }
 
@@ -1330,18 +1333,23 @@ function SeriesView({
       {!series && md && (
         <Section title={`在线目录 · ${md.total} 话`}>
           <div className="space-y-0.5">
-            {md.chapters.map((chapter, index) => (
+            {md.chapters.length > batch && <label className="flex items-center gap-3 py-2 text-sm">跳转目录
+              <select className="rounded-lg bg-ink-850 p-2" value={offset} onChange={e=>setOffset(Number(e.target.value))}>
+                {Array.from({length:Math.ceil(md.chapters.length/batch)},(_,i)=><option key={i} value={i*batch}>{i*batch+1} – {Math.min((i+1)*batch,md.chapters.length)}</option>)}
+              </select>
+            </label>}
+            {md.chapters.slice(offset,offset+batch).map((chapter, index) => (
               <button
                 key={chapter.id}
                 type="button"
                 onClick={() => onRead(chapter.id)}
                 className="row flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-[13px]"
               >
-                <span className="w-9 shrink-0 text-ink-400">{String(index + 1).padStart(2, "0")}</span>
+                <span className="w-9 shrink-0 text-ink-400">{String(offset + index + 1).padStart(2, "0")}</span>
                 <span className="min-w-0 flex-1 truncate text-ink-100">
                   {[chapter.volume ? `第 ${chapter.volume} 卷` : null, chapter.chapter ? `第 ${chapter.chapter} 话` : null, chapter.title]
                     .filter(Boolean)
-                    .join(" · ") || `第 ${index + 1} 话`}
+                    .join(" · ") || `第 ${offset + index + 1} 话`}
                 </span>
                 <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-[10px] text-ink-400">
                   {mdLangLabel(chapter.lang)}

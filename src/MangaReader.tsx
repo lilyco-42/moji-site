@@ -1,3 +1,4 @@
+import {PageSlot} from "./PageSlot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import rules from "../shared/reading.json";
@@ -49,7 +50,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
   const [data, setData] = useState<MdChapterPages | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, retry] = useState(0);
-  const [loaded, setLoaded] = useState(0);
+  const loaded = useRef<HTMLOutputElement>(null);
   // 单页失败要单独兜住：上游偶发漏传一张图（漫蛙 125300 那本就整章 404），
   // 不能因此让整话空白，也不能反复请求同一张坏图。
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
@@ -61,7 +62,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
     let alive = true;
     setData(null);
     setError(null);
-    setLoaded(0);
+
     setFailed(new Set());
     setRetries({});
     reported.current = 0;
@@ -115,7 +116,8 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
         totalPages: data.pages.length,
       });
     };
-    save(reported.current);
+    reported.current = target;
+    save(target);
     let frame = 0;
     const onScroll = () => {
       if (frame) return;
@@ -132,7 +134,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
       window.removeEventListener("scroll", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [data, chapterId, seriesId, seriesTitle]);
+  }, [data, chapterId, seriesId, seriesTitle, target]);
 
   const pageSrc = useCallback((src: string) => {
     const retry = Object.hasOwn(retries, src) ? retries[src] : 0;
@@ -214,7 +216,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
             {label}
             {data ? ` · ${mdLangLabel(data.lang)}` : ""}
             {data && data.total ? ` · ${data.index + 1}/${data.total}` : ""}
-            {data && data.pages.length ? ` · ${loaded}/${data.pages.length} 页` : ""}
+            {data && data.pages.length ? <> · <output aria-live="off" ref={loaded}>0</output>/{data.pages.length} 页</> : ""}
           </div>
         </div>
         <button
@@ -295,16 +297,17 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
                   </button>
                 </div>
               ) : (
-                <img
+                <PageSlot priority={index === target}><img
+                  style={{aspectRatio:"auto 5 / 7"}}
                   src={pageSrc(src)}
                   alt={`第 ${index + 1} 页`}
                   loading={index === target ? "eager" : "lazy"}
                   fetchPriority={index === target ? "high" : "auto"}
                   decoding="async"
-                  onLoad={() => setLoaded((count) => count + 1)}
+                  onLoad={() => {if(loaded.current) loaded.current.value=String(Number(loaded.current.value)+1)}}
                   onError={() => setFailed((prev) => new Set(prev).add(src))}
                   className="block h-auto w-full"
-                />
+                /></PageSlot>
               )}
             </div>
           ))}
