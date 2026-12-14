@@ -132,7 +132,7 @@ export function Offline({
       </div>
       <div role="status" className="mt-2 text-sm">{progress}</div>
       <a className="inline-flex min-h-11 items-center underline" target="_blank" rel="noreferrer"
-         href="https://github.com/lilyco-42/moji">获取墨页阅读器 ↗</a>
+         href="https://github.com/lilyco-42/moji/releases">获取墨页阅读器 ↗</a>
       <span className="mx-3">·</span>
       <a className="inline-flex min-h-11 items-center underline" target="_blank" rel="noreferrer"
          href="https://readest.com/">Readest ↗</a>

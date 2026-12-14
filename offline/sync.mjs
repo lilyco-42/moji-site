@@ -6,7 +6,6 @@ import {promisify} from 'node:util'
 import {homedir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {RANK_SQL} from '../functions/api/_lib/social-rank.ts'
 import {archive,credits} from './archive.mjs'
 const exec=promisify(execFile)
 const root=fileURLToPath(new URL('../',import.meta.url))
@@ -27,14 +26,13 @@ await mkdir(dir,{recursive:true,mode:0o700})
 let ranking=[]
 if(process.argv.includes('--hot')) {
   try{
-    // Reuse the public weekly chart SQL without moving any per-reader records.
-    const now=Math.floor(Date.now()/1000)
-    const query=RANK_SQL.replaceAll('?1',String(now-604800)).replaceAll('?2',String(now))
-    const {stdout}=await exec(join(root,'node_modules/.bin/wrangler'),
-      ['d1','execute','moji-catalog','--remote','--json','--command',query],{cwd:root,timeout:60000})
-    ranking=JSON.parse(stdout)[0].results.map(x=>x.id.replace(/^local:/,'')).filter(id=>available.has(id))
+    const response=await fetch('https://moji.lilyco42.top/api/social/archive-week',{
+      credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)
+    })
+    if(!response.ok)throw Error()
+    ranking=(await response.json()).ids.filter(id=>available.has(id))
     console.log('eligible weekly hits',ranking.length)
-  }catch{console.warn('weekly chart unavailable; using curated list')}
+  }catch{process.exitCode=1;console.warn('weekly chart unavailable; using curated list')}
 }
 const requested=process.argv.slice(2).filter(x=>!x.startsWith('--'))
 const ids=[...new Set([...requested,...config.downloads,...ranking])].slice(0,4)

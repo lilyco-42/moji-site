@@ -214,6 +214,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
     /^\/api\/(account|lilyco|admin|v1\/manga|wallet)\//.test(path) ||
     path === "/api/membership/plans" ||
     path === "/api/status/quota" ||
+    (ctx.request.method === "GET" && path === "/api/social/archive-week") ||
     /^\/api\/membership\/share\/sh_[a-z0-9]{20,40}$/.test(path) ||
     ["/api/health", "/api/social/health"].includes(path)
   )

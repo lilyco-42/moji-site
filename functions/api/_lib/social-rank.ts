@@ -1,3 +1,4 @@
+import catalog from "../../../shared/readable-search.json" with { type: "json" };
 import type { Context } from "hono";
 
 const PERIODS = { day: 24 * 3600, week: 7 * 24 * 3600, year: 365 * 24 * 3600 } as const;
@@ -64,5 +65,24 @@ export async function getSocialRank(c: RankContext) {
   } catch (error) {
     console.error("social-rank", error instanceof Error ? error.message.slice(0, 160) : "unavailable");
     return c.json({ error: "热度榜暂不可用，请稍后再试" }, 503);
+  }
+}
+
+// Only catalog IDs leave the community DB. Keep the full chart behind login.
+let weekly: { expires: number; ids: string[] } | undefined;
+export async function getArchiveWeek(c: RankContext) {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    if (!weekly || weekly.expires <= now) {
+      const result = await c.env.DB.prepare(RANK_SQL).bind(now - PERIODS.week, now).all<{ id: string }>();
+      if (!result.success) throw new Error();
+      const ids = result.results.map(row => row.id.replace(/^local:/, ""))
+        .filter(id => Object.hasOwn(catalog.rows, id));
+      weekly = { expires: now + 300, ids: [...new Set(ids)].slice(0, 24) };
+    }
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json({ ids: weekly.ids });
+  } catch {
+    return c.json({ error: "归档周榜暂不可用" }, 503);
   }
 }
