@@ -1,0 +1,34 @@
+name: Offline archives
+on:
+  schedule:
+    - cron: '17 1,7,13,19 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: offline-archives
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: archive
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify pinned Kuake Studio CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          file=kuake-studio-0.5.20-linux-x64
+          curl -fsSL --retry 3 "https://github.com/lilyco-42/kuake-studio/releases/download/v0.5.20/$file.tar.gz" -o cli.tar.gz
+          echo "547673c087545f04ccf94faaa5ef8f5bc781e93244ae62fb425e1cf1ef0a31b8  cli.tar.gz" | sha256sum -c -
+          tar xzf cli.tar.gz "$file/kuake-studio"
+          echo "KUAKE_STUDIO=$RUNNER_TEMP/$file/kuake-studio" >> "$GITHUB_ENV"
+      - name: Sync weekly chart and curated books
+        env:
+          KUAKE_COOKIE: ${{ secrets.KUAKE_COOKIE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node offline/sync.mjs --cloud --hot --publish miss-lonely
