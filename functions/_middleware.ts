@@ -215,6 +215,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
     if (!index) return fail(503, "离线清单暂不可用");
     return new Response(index.body, {headers: {
       "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": "*", // Public share metadata only, no credentialed requests.
       "Cache-Control": "public, max-age=300",
     }});
   }
