@@ -207,6 +207,14 @@ async function reader(ctx: Ctx, user: string, url: URL) {
 export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
+  if (path === "/api/offline-index" && ctx.request.method === "GET") {
+    const index = await ctx.env.WISHES.get("offline/index.json");
+    if (!index) return fail(503, "离线清单暂不可用");
+    return new Response(index.body, {headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+    }});
+  }
   if (path !== "/api/status/quota" && path.startsWith("/api/")) {
     recordSampledHit(ctx.env.WISHES, ctx);
   }

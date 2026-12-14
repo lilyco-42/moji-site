@@ -7,6 +7,9 @@ import {homedir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {archive,credits} from './archive.mjs'
+import {object,download,publishIndex} from './cloud.mjs'
+const cloud=process.argv.includes('--cloud')
+const updates=new Map()
 const exec=promisify(execFile)
 const root=fileURLToPath(new URL('../',import.meta.url))
 const dir=resolve(process.env.MOJI_ARCHIVES || join(homedir(),'.local/share/moji-archives'))
@@ -34,11 +37,13 @@ if(process.argv.includes('--hot')) {
     console.log('eligible weekly hits',ranking.length)
   }catch{process.exitCode=1;console.warn('weekly chart unavailable; using curated list')}
 }
+if(cloud && !publish)throw Error('Cloud mode requires --publish')
 const requested=process.argv.slice(2).filter(x=>!x.startsWith('--'))
 const ids=[...new Set([...requested,...config.downloads,...ranking])].slice(0,4)
 async function studio(op,args){
   try {
-    const result=await exec(kuake,['--cli',op,...args,'--json'],{timeout:600000,maxBuffer:4*1024*1024})
+    const env=cloud?{HOME:homedir(),PATH:process.env.PATH,KUAKE_COOKIE:process.env.KUAKE_COOKIE}:process.env
+    const result=await exec(kuake,['--cli',op,...args,'--json'],{env,timeout:600000,maxBuffer:4*1024*1024})
     const data=JSON.parse(result.stdout)
     if (!data.success) throw Error()
     return data
@@ -52,6 +57,19 @@ async function run(id){
   const book=available.get(id)
   if(!book) throw Error('not eligible')
   const manifest=join(dir,id+'.json')
+  const key='offline/v1/'+id+'.json'
+  const digest=createHash('sha256').update(JSON.stringify(book)).digest('hex')
+  if(cloud){
+    const response=await object('moji-wishes',key)
+    const remote=response?await response.json():null
+    if(remote?.url && (remote.digest===digest ||
+      (!remote.digest && remote.rev==='49f652f9d8abea7f' && id==='pepper-carrot'))){
+      if(!remote.digest)await object('moji-wishes',key,{...remote,digest})
+      updates.set(id,remote.url)
+      console.log('Unchanged',id)
+      return
+    }
+  }
   const entries=[]
   let bytes=0
   const hash=createHash('sha256').update(JSON.stringify(book))
@@ -61,10 +79,11 @@ async function run(id){
     if(url.origin!=='https://media.lilyco42.top'|| !path.startsWith('/pages/'+id+'/')||
         !/^\/pages\/[\w./-]+$/.test(path)||path.includes('..'))throw Error('invalid manifest')
     const file=join(media,path.slice(7))
+    if(cloud)await download(path.slice(1),file)
     const st=await stat(file)
     bytes+=st.size
     if(bytes>230*1024*1024)throw Error('volume too large')
-    hash.update(st.size+':'+st.mtimeMs+';')
+    if(!cloud)hash.update(st.size+':'+st.mtimeMs+';')
     entries.push(file)
   }
   const rev=hash.digest('hex').slice(0,16)
@@ -100,7 +119,10 @@ async function run(id){
     console.log('shared',id)
   }
   if(!state.registered){
-    try{
+    if(cloud){
+      await object('moji-wishes',key,{rev,digest,chapters:state.chapters,url:state.url})
+      updates.set(id,state.url)
+    }else try{
       await exec(join(root,'node_modules/.bin/wrangler'),['r2','object','put','moji-wishes/offline/v1/'+id+'.json',
         '--remote','--file',manifest,'--content-type','application/json'],{cwd:root,timeout:90000})
     }catch{throw Error('R2 registration unavailable')}
@@ -108,4 +130,7 @@ async function run(id){
     console.log('registered',id)
   }
 }
+if(cloud)await studio('user',[])
 for(const id of ids)try{await run(id)}catch(error){console.error(id,String(error.message).slice(0,120));process.exitCode=1}
+
+if(cloud && updates.size)await publishIndex(available,updates)

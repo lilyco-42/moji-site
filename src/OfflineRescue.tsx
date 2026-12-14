@@ -53,11 +53,13 @@ export function OfflineRescue({
 
   useEffect(() => {
     let live = true;
-    // Static CDN JSON excluded from Workers in _routes.json (0 Worker invocations)
-    void fetch("/offline-mirrors.json", { credentials: "omit", cache: "no-cache" })
-      .then((r) => (r.ok ? (r.json() as Promise<OfflineMirrorsConfig>) : null))
+    // Fall back to the bundled public list when Workers are unavailable.
+    void fetch("/api/offline-index", { credentials: "omit" })
+      .then((r) => (r.ok ? (r.json() as Promise<OfflineMirrorItem[]>) : null))
       .then((data) => {
-        if (live && data?.client && Array.isArray(data.quark?.items)) setMirrors(data);
+        if (live && Array.isArray(data) && data.length) {
+          setMirrors({ ...DEFAULT_MIRRORS, quark: { ...DEFAULT_MIRRORS.quark, items: data } });
+        }
       })
       .catch(() => {});
     return () => {
