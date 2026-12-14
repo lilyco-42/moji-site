@@ -4,10 +4,10 @@
     "name": "墨页 Moji 独立客户端",
     "releasesUrl": "https://github.com/lilyco-42/moji/releases",
     "repoUrl": "https://github.com/lilyco-42/moji",
-    "note": "支持导入本地 CBZ / 离线书架 / 跨端同步，不消耗云端 Workers 配额。"
+    "note": "支持导入本地 CBZ / 离线书架，不消耗云端 Workers 配额。"
   },
   "quark": {
-    "note": "公有领域与 CC 授权作品已通过 Kuake Studio 打包为 CBZ 合集；导入墨页客户端即可离线阅读。",
+    "note": "公有领域与 CC 授权作品已通过 Kuake Studio 打包为 CBZ 合集，导入墨页客户端即可离线阅读。",
     "items": [
       {
         "id": "pepper-carrot",
@@ -15,7 +15,7 @@
         "license": "CC BY 4.0",
         "pages": 324,
         "format": "CBZ",
-        "quarkUrl": "",
+        "quarkUrl": "https://pan.quark.cn/s/bca2b943137e",
         "readerHref": "#/series/pepper-carrot"
       }
     ]

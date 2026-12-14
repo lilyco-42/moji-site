@@ -35,18 +35,8 @@ type OfflineMirrorsConfig = {
   };
 };
 
-const DEFAULT_MIRRORS: OfflineMirrorsConfig = {
-  client: {
-    name: "墨页 Moji 独立客户端",
-    releasesUrl: "https://github.com/lilyco-42/moji/releases",
-    repoUrl: "https://github.com/lilyco-42/moji",
-    note: "支持导入本地 CBZ / 离线书架 / 跨端同步，不消耗云端 Workers 配额。",
-  },
-  quark: {
-    note: "公有领域与 CC 授权作品已打包为 CBZ 合集；下载后导入墨页客户端即可离线阅读。",
-    items: [],
-  },
-};
+import bundledMirrors from "../public/offline-mirrors.json";
+const DEFAULT_MIRRORS: OfflineMirrorsConfig = bundledMirrors;
 
 export function OfflineRescue({
   compact = false,
@@ -67,7 +57,7 @@ export function OfflineRescue({
     void fetch("/offline-mirrors.json", { credentials: "omit", cache: "no-cache" })
       .then((r) => (r.ok ? (r.json() as Promise<OfflineMirrorsConfig>) : null))
       .then((data) => {
-        if (live && data?.client) setMirrors(data);
+        if (live && data?.client && Array.isArray(data.quark?.items)) setMirrors(data);
       })
       .catch(() => {});
     return () => {
@@ -167,7 +157,7 @@ export function OfflineRescue({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  {item.quarkUrl ? (
+                  {/^https:\/\/pan\.quark\.cn\/s\/[a-zA-Z0-9_-]+$/.test(item.quarkUrl) ? (
                     <a
                       href={item.quarkUrl}
                       target="_blank"

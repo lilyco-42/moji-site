@@ -16,7 +16,7 @@ import { developerMangaApiRoutes, membershipRoutes } from "./_lib/membership";
 import { unifiedWalletRoutes } from "./_lib/unified-wallet";
 import { readSiteQuota } from "./_lib/site-quota";
 import { socialRoutes } from "./_lib/social";
-import { getSocialRank } from "./_lib/social-rank";
+import { getArchiveWeek, getSocialRank } from "./_lib/social-rank";
 import { Hono, type Context as HonoContext } from "hono";
 import { handle } from "hono/cloudflare-pages";
 import { createChallenge, verifySolution } from "altcha-lib";
@@ -2555,6 +2555,7 @@ app.get("/status/quota", async (c) => {
 });
 app.route("/lilyco", createLilycoIssuer());
 app.route("/account", createAuthRoutes());
+app.get("/social/archive-week", getArchiveWeek);
 app.get("/social/rank", getSocialRank);
 app.route("/social", socialRoutes(async (id, req, env) => {
   const appEnv = env as Bindings;
