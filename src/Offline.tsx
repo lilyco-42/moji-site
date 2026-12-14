@@ -63,7 +63,7 @@ export function Offline({
         signal.throwIfAborted();
         const link=document.createElement("a");
         link.href=URL.createObjectURL(pack.finish(credits(series,[chapter])));
-        link.download=series.id+"-"+chapter.id+".cbz";
+        link.download="Moji-"+series.id+"-"+chapter.id+".cbz";
         link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),60000);
         setProgress("已生成 CBZ，打开阅读器导入即可。");
@@ -130,6 +130,7 @@ export function Offline({
         {chapter.quark && /^https:\/\/pan\.quark\.cn\/s\/[a-zA-Z0-9_-]+$/.test(chapter.quark) &&
           <a href={chapter.quark} className={button} target="_blank" rel="noreferrer">转存到夸克网盘 ↗</a>}
       </div>
+      <a className="inline-flex min-h-11 items-center underline" href="#/offline" target="_blank" rel="noreferrer">网盘合集与阅读器导入教程 ↗</a>
       <div role="status" className="mt-2 text-sm">{progress}</div>
       <a className="inline-flex min-h-11 items-center underline" target="_blank" rel="noreferrer"
          href="https://github.com/lilyco-42/moji/releases">获取墨页阅读器 ↗</a>

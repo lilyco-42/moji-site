@@ -17,6 +17,15 @@
         "format": "CBZ",
         "quarkUrl": "https://pan.quark.cn/s/bca2b943137e",
         "readerHref": "#/series/pepper-carrot"
+      },
+      {
+        "id": "miss-lonely",
+        "title": "Miss Lonely（1908 日报）",
+        "license": "Public Domain Mark 1.0",
+        "pages": 15,
+        "format": "CBZ",
+        "quarkUrl": "https://pan.quark.cn/s/610a7580be9d",
+        "readerHref": "#/series/miss-lonely"
       }
     ]
   }
