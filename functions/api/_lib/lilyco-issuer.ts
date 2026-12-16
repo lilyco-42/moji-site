@@ -15,6 +15,7 @@ const statePattern = /^[A-Za-z0-9_-]{32,128}$/;
 const callbacks: Readonly<Record<string, string>> = Object.freeze({
   moji: origin + "/api/account/lilyco/callback",
   music: "https://music.lilyco42.top/api/account/callback",
+  music_native: "https://lain42.top/studio/api/oauth/lilyco/callback",
   cutout: "https://cutout.lilyco42.top/api/auth/lilyco/callback",
 });
 

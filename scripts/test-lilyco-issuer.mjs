@@ -101,6 +101,7 @@ async function testBackend(backend, studio = false) {
       assert.equal((await post("/email",{email:"reader@example.com"},{Origin:origin})).status,409);
       const apps = {moji: origin + "/api/account/lilyco/callback",
         music:"https://music.lilyco42.top/api/account/callback",
+        music_native:"https://lain42.top/studio/api/oauth/lilyco/callback",
         cutout:"https://cutout.lilyco42.top/api/auth/lilyco/callback"};
       const flows = [];
       for (const [client_id, target] of Object.entries(apps)) {
@@ -130,7 +131,7 @@ async function testBackend(backend, studio = false) {
         assert.equal((await post("/token",grant)).status,401);
         assert.equal((await call(flow.path,withCookie(cookies))).status,401);
       }
-      console.log(backend + ": Studio SSO preserved existing subjects across three clients, parallel tabs and replays");
+      console.log(backend + ": Studio SSO preserved existing subjects across four clients, parallel tabs and replays");
       return;
     }
     const unsigned = await authorize("moji", state, verifier);
