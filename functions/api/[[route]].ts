@@ -1,3 +1,4 @@
+import { directoryRoutes } from "./_lib/studio-directory";
 import { createLilycoIssuer } from "./_lib/lilyco-issuer";
 import sourceTitles from "../../shared/search-source-titles.json" with { type: "json" };
 import {normalizeSearchText,searchWords,respectsMixedSearch} from "../../shared/search-text.ts";
@@ -2488,6 +2489,8 @@ app.route("/membership", membershipRoutes());
 app.use("/wallet/*", communityDb);
 app.route("/wallet", unifiedWalletRoutes());
 app.route("/v1/manga", developerMangaApiRoutes());
+app.use("/studio/account", communityDb);
+app.route("/studio", directoryRoutes());
 app.use("/admin/*", communityDb);
 app.route("/admin", createAdminRoutes());
 app.get("/social/health", async c => {

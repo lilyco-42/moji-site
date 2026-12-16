@@ -234,6 +234,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   }
   if (
     /^\/api\/(account|lilyco|admin|v1\/manga|wallet)\//.test(path) ||
+    (ctx.request.method === "POST" && path === "/api/studio/account") ||
     path === "/api/membership/plans" ||
     path === "/api/status/quota" ||
     (ctx.request.method === "GET" && path === "/api/social/archive-week") ||

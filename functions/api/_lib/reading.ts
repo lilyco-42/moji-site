@@ -19,6 +19,7 @@ type Daily = {
 };
 
 type Change =
+  | { kind: "manage"; expected: number; previous: MemberTier; tier: MemberTier }
   | { kind: "read" | "check"; work: string }
   | { kind: "reward"; task: Task }
   | { kind: "membership"; active: boolean; tier?: Exclude<MemberTier, "free"> }
@@ -92,6 +93,22 @@ export function transition(old: Daily | null, change: Change, now: number) {
       state.tier = change.tier;
       changed = true;
     }
+  }
+  if (change.kind === "manage") {
+    const active = activeTier(state, now);
+    if (active !== change.previous || state.memberUntil !== change.expected || (active === "free" && change.tier === "free")) {
+      throw new Error("stale_membership");
+    }
+    if (change.tier === "free") {
+      state.memberUntil = 0;
+      state.tier = undefined;
+    } else {
+      // Switching tiers preserves remaining time. Same-tier grants extend it.
+      state.memberUntil = active !== "free" && active !== change.tier
+        ? state.memberUntil : Math.max(now, state.memberUntil) + rules.membershipDays * 86400000;
+      state.tier = change.tier;
+    }
+    changed = true;
   }
   if (change.kind === "membership") {
     const targetTier = change.active ? (change.tier ?? "go") : undefined;
