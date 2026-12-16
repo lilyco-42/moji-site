@@ -49,6 +49,7 @@ const call = (path, cookie, enabled = "1") =>
   app.fetch(new Request(origin + path, {headers: cookie ? {Cookie: cookie} : {}}), {DB, LILYCO_ACCOUNT_ENABLED:enabled});
 const legacyCookie = "__Host-moji_session=" + legacyToken;
 assert.equal((await call("/lilyco/start", "", "0")).status, 404);
+assert.equal((await (await call("/session", legacyCookie)).json()).lilycoSession, false);
 const confirm = await call("/lilyco/start", legacyCookie);
 assert.equal(confirm.status, 200);
 assert.match(await confirm.text(), /确认关联并继续/);
@@ -85,7 +86,9 @@ try {
   assert.ok(local && !local.includes("Domain="));
   assert.equal(db.prepare("SELECT user_id FROM lilyco_resource_community_links WHERE subject=?").get(subject).user_id, legacy);
   const session = await call("/session", local.split(";")[0]);
-  assert.equal((await session.json()).user.id, legacy, "the linked session retains the legacy library owner");
+  const profile = await session.json();
+  assert.equal(profile.lilycoSession, true);
+  assert.equal(profile.user.id, legacy, "the linked session retains the legacy library owner");
   assert.ok(!session.headers.getSetCookie().some(line => line.includes("Domain=")));
 } finally {
   db.close();

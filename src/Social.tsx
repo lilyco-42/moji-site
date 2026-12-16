@@ -40,6 +40,9 @@ function Loading({ children }: { children: ReactNode }) {
 }
 
 export function AccountView({account}:{account:ReturnType<typeof useSocialAccount>}){
+  const unified=location.hostname==="moji.lilyco42.top" && (account.lilycoEnabled || !!account.problem);
+  const [legacy,setLegacy]=useState(false);
+  const accountError=new URLSearchParams(location.search).get("account_error");
   const [register,setRegister]=useState(false);
   const [recordDevice,setRecordDevice]=useState(false);
   const [loginDevice,setLoginDevice]=useState<{kind:string;system:string;browser:string;loggedAt:number}|null>(null);
@@ -92,7 +95,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   async function submit(e:FormEvent){
     e.preventDefault();setBusy(true);setErr("");setResetNote("");
     try{
-      if(user){await api("/api/account/logout","POST",{});account.setUser(null);setEmail("");setCode("");setEmailNote("");setPage(1);void account.refresh();}
+      if(user){await api("/api/account/logout","POST",{});account.setUser(null);setLegacy(false);setResetMode(false);setEmail("");setCode("");setEmailNote("");setPage(1);void account.refresh();}
       else if(resetMode){
         const d=await api<{user:User}>("/api/account/password/reset","POST",{email:email.trim(),code:code.trim(),newPassword:password});
         account.setUser(d.user);
@@ -122,7 +125,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
     <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
       <h1 className="flex items-center gap-2 text-[22px] font-semibold tracking-tight text-ink-100">
         {user ? <Bookmark size={19} aria-hidden="true" /> : <UserRound size={19} aria-hidden="true" />}
-        {user ? "我的收藏" : resetMode ? "重置密码" : register ? "注册墨页账号" : "登录墨页"}
+        {user ? "我的收藏" : resetMode ? "重置旧墨页密码" : register ? "注册墨页账号" : "登录墨页"}
       </h1>
       <p className="mt-1 text-sm text-ink-400">
         {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后才能搜索、阅读和参与社区。"}
@@ -132,21 +135,39 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
         <button type="button" className={button+" mt-2"} onClick={()=>void account.refresh()}>重试</button>
       </div>}
       {user&&<Daily/>}
-      {account.lilycoEnabled && location.hostname === "moji.lilyco42.top" && (
-        <div className="mt-5 space-y-2">
-          <a href="/api/account/lilyco/start" className={primary + " min-h-11"}>
-            {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录"}
-          </a>
-          {new URLSearchParams(location.search).has("account_error") && (
-            <p role="status" className={muted}>
-              Lilyco 账号未能登录或关联。请确认正在使用的账号后重试。
+      {unified && !account.loading && (
+        <div className="mt-5 max-w-md space-y-3">
+          {user && account.lilycoSession ? (
+            <p className={muted}>已通过 Lilyco 账号登录</p>
+          ) : (
+            <>
+              <a href="/api/account/lilyco/start" className={primary + " w-full"}>
+                <LogIn size={16} aria-hidden="true" />
+                {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录"}
+              </a>
+              <p className={muted}>
+                {user ? "关联后，可用 Lilyco 账号继续访问这份收藏和评论。" :
+                  "使用 lilyco42.top 的账号和密码。下一页也可以注册或找回密码。"}
+              </p>
+            </>
+          )}
+          {accountError && (
+            <p role="alert" className="text-sm text-[#f2a4a4]">
+              {accountError==="linked" ? "账号关联冲突，请核对两个账号。原有资料未合并。" : "本次授权未完成，请重新使用 Lilyco 账号登录。"}
             </p>
           )}
+          {!user && <>
+            <button type="button" className={button} disabled={busy} aria-expanded={legacy}
+              onClick={()=>{setLegacy(!legacy);setResetMode(false);setErr("");setPassword("");setCode("");setResetNote("");setResetCodeSent(false);}}>
+              {legacy ? "收起旧账号登录" : "我有旧墨页账号"}
+            </button>
+            {legacy && <p className={muted}>这里只验证旧墨页密码。要保留原收藏，请先登录旧账号，再选择「关联 Lilyco 账号」。</p>}
+          </>}
         </div>
       )}
       {account.loading ? (
         <div className="mt-8"><Loading>正在检查登录…</Loading></div>
-      ) : (
+      ) : (user || !unified || legacy) && (
         <form onSubmit={submit} className={user ? "mt-6" : "mt-6 max-w-sm space-y-4"}>
           {user ? (
             <div className="flex items-center gap-3 rounded-xl border border-white/10 px-3.5 py-2">
@@ -184,12 +205,12 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
           ) : (
             <>
               <label className="block text-[13px] text-ink-300">
-                用户名
+                {unified ? "旧墨页用户名" : "用户名"}
                 <input className={field} value={username} onChange={e => setName(e.target.value)} autoComplete="username" required minLength={3} maxLength={24} />
               </label>
               <label className="block text-[13px] text-ink-300">
-                密码
-                <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} required minLength={12} maxLength={128} />
+                {unified ? "旧墨页密码" : "密码"}
+                <input className={field} type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 12 : 1} maxLength={128} />
               </label>
               {register && (account.emailEnabled || account.problem) && <label className="block text-[13px] text-ink-300">邮箱<input className={field} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>}
               {register && <p className="text-[12px] text-ink-400">用户名会显示在公开评论中。密码至少 12 个字符。</p>}
@@ -199,9 +220,9 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
               </label>}
               <div className="flex flex-wrap items-center gap-2.5">
                 <button className={primary} disabled={busy}><LogIn size={15} aria-hidden="true" />{busy ? "提交中…" : register ? "注册并登录" : "登录"}</button>
-                <button type="button" className={button} disabled={busy} onClick={() => { setRegister(!register); setErr(""); }}>
+                {!unified && <button type="button" className={button} disabled={busy} onClick={() => { setRegister(!register); setErr(""); }}>
                   {register ? "已有账号" : "创建账号"}
-                </button>
+                </button>}
                 {!register && (
                   <button type="button" className={button} disabled={busy} onClick={() => { setResetMode(true); setErr(""); setResetNote(""); }}>
                     忘记密码

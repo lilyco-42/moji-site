@@ -4,6 +4,7 @@ type Session = {
   user: User | null;
   emailEnabled?: boolean;
   lilycoEnabled?: boolean;
+  lilycoSession?: boolean;
   email?: string | null;
   pendingEmail?: string | null;
 };
@@ -61,6 +62,7 @@ export function useSocialAccount() {
   const [mail, setMail] = useState({
     emailEnabled: false,
     lilycoEnabled: false,
+    lilycoSession: false,
     email: null as string | null,
     pendingEmail: null as string | null,
   });
@@ -77,6 +79,7 @@ export function useSocialAccount() {
         setMail({
           emailEnabled: !!data.emailEnabled,
           lilycoEnabled: !!data.lilycoEnabled,
+          lilycoSession: !!data.lilycoSession,
           email: data.email ?? null,
           pendingEmail: data.pendingEmail ?? null,
         });

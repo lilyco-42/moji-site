@@ -264,7 +264,7 @@ export function createAuthRoutes() {
       }
     }
     const state=user ? await emailState(c.env,user.id) : {email:null,pendingEmail:null};
-    return c.json({ok:true,user,emailEnabled:emailEnabled(c.env),lilycoEnabled:lilycoAccountEnabled(c.env),...state});
+    return c.json({ok:true,user,lilycoSession:!!user && !!lilycoSiteToken(c),emailEnabled:emailEnabled(c.env),lilycoEnabled:lilycoAccountEnabled(c.env),...state});
   });
   auth.use("/lilyco/cutout", bodyLimit({maxSize: 2048, onError: c => c.json({ok:false},413)}));
   auth.post("/lilyco/cutout", async c => {
