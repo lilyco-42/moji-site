@@ -1,5 +1,6 @@
+import { bridgeCookie, packFlow, readFlow } from "./studio-sso";
 import * as storage from "./resource-store";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { prepareLilycoIssuer } from "./lilyco-issuer-schema";
 
@@ -96,18 +97,18 @@ function bounded(value: unknown, max: number) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
-async function grantSession(db: storage.ResourceStore, upstreamId: number, previous: string) {
+async function grantSession(db: storage.ResourceStore, upstreamId: number, previous: string, ttl = sessionAge) {
   const now = second(), token = random();
   if (!("prepare" in db)) {
     if (previous) await storage.revokeSession(db, await sha256(previous));
-    await storage.createSession(db, await sha256("owner:" + upstreamId), await sha256(token), now + sessionAge);
+    await storage.createSession(db, await sha256("owner:" + upstreamId), await sha256(token), now + ttl);
     return token;
   }
   const statements = [
     db.prepare("INSERT INTO lilyco_resource_accounts (upstream_id,subject) VALUES (?,?) ON CONFLICT(upstream_id) DO NOTHING")
       .bind(upstreamId, crypto.randomUUID()),
     db.prepare("INSERT INTO lilyco_resource_sessions (digest,subject,expires_at) SELECT ?,subject,? FROM lilyco_resource_accounts WHERE upstream_id=?")
-      .bind(await sha256(token), now + sessionAge, upstreamId),
+      .bind(await sha256(token), now + ttl, upstreamId),
     db.prepare("DELETE FROM lilyco_resource_sessions WHERE digest IN (SELECT digest FROM lilyco_resource_sessions WHERE expires_at<=? LIMIT 256)")
       .bind(now),
   ];
@@ -124,6 +125,9 @@ app.use("*", async (c, next) => {
   const path = c.req.path;
   if (c.req.method === "POST" && path !== "/api/lilyco/token" && c.req.header("Origin") !== origin) {
     return c.json({error:"请在 Lilyco 账号页操作"}, 403);
+  }
+  if (c.env.LILYCO_STUDIO_SSO === "1" && (path === "/api/lilyco/email" || path === "/api/lilyco/login")) {
+    return c.json({error:"请从应用重新进入 Lilyco 统一登录"}, 409);
   }
   if (c.req.method === "GET" && path === "/api/lilyco/session" && !sessionToken(c.req.header("Cookie"))) {
     return c.json({error:"请先登录"},401);
@@ -214,7 +218,38 @@ app.get("/authorize", async c => {
   if (!target || !statePattern.test(state) || !opaquePattern.test(challenge)) {
     return c.json({error:"无效的应用授权请求"},400);
   }
-  const raw = sessionToken(c.req.header("Cookie"));
+  if (c.env.LILYCO_STUDIO_SSO === "1") {
+    const key = random(), verifier = random();
+    c.header("Set-Cookie", bridgeCookie(key, packFlow({client, state, challenge}, verifier)));
+    return c.redirect(source + "/api/v1/account/authorize?" + new URLSearchParams({
+      client_id: "issuer", state: key, code_challenge: await sha256(verifier),
+    }), 303);
+  }
+  return continueSignIn(c, client, target, state, challenge, sessionToken(c.req.header("Cookie")));
+});
+
+app.get("/studio/callback", async c => {
+  if (c.env.LILYCO_STUDIO_SSO !== "1") return c.notFound();
+  const key = c.req.query("state") || "", code = c.req.query("code") || "";
+  const flow = readFlow(c.req.header("Cookie") || "", key);
+  if (!flow || !opaquePattern.test(code) || !callback(flow.client)
+      || !statePattern.test(flow.state) || !opaquePattern.test(flow.challenge)) {
+    return c.json({error:"登录请求已过期，请从应用重新登录"},400);
+  }
+  c.header("Set-Cookie", bridgeCookie(key, ""));
+  const result = await upstream("/api/v1/account/token", {
+    client_id: "issuer", code, code_verifier: flow.verifier,
+  });
+  const owner = result.payload.owner_id;
+  if (result.status !== 200 || typeof owner !== "number" || !Number.isSafeInteger(owner) || owner < 1) {
+    return c.json({error:"主站授权未完成，请从应用重新登录"},401);
+  }
+  // No second long-lived browser session. Each app authorization checks Studio.
+  const raw = await grantSession(storage.resourceStore(c.env), owner, "", codeAge + 30);
+  return continueSignIn(c, flow.client, callback(flow.client)!, flow.state, flow.challenge, raw);
+});
+
+async function continueSignIn(c: Context<Env>, client: string, target: string, state: string, challenge: string, raw: string) {
   if (raw) {
     const now = second(), code = random(), db = storage.resourceStore(c.env);
     if (!("prepare" in db)) {
@@ -232,10 +267,11 @@ app.get("/authorize", async c => {
       if (result[1].meta.changes === 1) return c.redirect(target + "?" + new URLSearchParams({code,state}),303);
     }
   }
+  if (c.env.LILYCO_STUDIO_SSO === "1") return c.json({error:"授权服务暂不可用"},503);
   return c.redirect(origin + "/lilyco-account?" + new URLSearchParams({
     client_id:client,state,code_challenge:challenge,
   }),303);
-});
+}
 
 app.post("/token", async c => {
   const body = object(await c.req.json().catch(()=>null));

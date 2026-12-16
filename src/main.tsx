@@ -18,7 +18,7 @@ import {
   subscribeReadingHistory,
   type ReadingHistoryEntry,
 } from "./reading-history";
-import { useSocialAccount } from "./social-session";
+import { api, useSocialAccount } from "./social-session";
 import { canResolveCover, knownMirroredKitsuCover, resolveSearchCover, RESTRICTED_COVER, cachedMangaDexThumbnail } from "./search-covers";
 import "./style.css";
 
@@ -41,6 +41,7 @@ type Route =
   | { view: "home" }
   | { view: "account" }
   | { view: "membership" }
+  | { view: "activate"; receipt: string }
   | { view: "share"; token: string }
   | { view: "rank" }
   | { view: "admin" }
@@ -55,6 +56,10 @@ type Route =
   | { view: "read"; id: string; chapter: string };
 
 function parseRoute(hash: string): Route {
+  if (hash.startsWith("#/membership?")) {
+    const receipt = new URLSearchParams(hash.slice(hash.indexOf("?") + 1)).get("receipt");
+    return receipt ? { view: "activate", receipt } : { view: "membership" };
+  }
   const parts = hash.replace(/^#[/]?/, String()).split("/").filter(Boolean);
   if (parts[0] === "account") return { view: "account" };
   if (parts[0] === "membership" || parts[0] === "shop") return { view: "membership" };
@@ -85,6 +90,47 @@ const navigate = (path: string) => {
 
 const emptyReadable: Readable = {generated_at:"", pages:0, series:[]};
 
+function ActivateMembership({ receipt, account }: {
+  receipt: string;
+  account: ReturnType<typeof useSocialAccount>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [done, setDone] = useState(false);
+  async function activate() {
+    if (!account.user || busy || done) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api<{ ok: boolean; alreadyFulfilled: boolean; tier: string }>(
+        "/api/membership/fulfill", "POST", { receipt, expectedUserId: account.user.id },
+      );
+      if (!result.ok) throw new Error("未确认激活结果，请重试。");
+      history.replaceState(null, "", "#/membership");
+      setDone(true);
+      setMessage(result.alreadyFulfilled ? "此凭证已在当前账号核销，未重复扣款。" : `墨页 ${result.tier.toUpperCase()} 会员已激活。`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "激活暂未完成，请稍后重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <main className="mx-auto max-w-lg px-4 pt-16">
+    <section className="space-y-4 rounded-2xl border border-white/10 bg-ink-850/75 p-6">
+      <h1 className="text-xl font-semibold">墨页会员激活</h1>
+      {!account.user ? <><p>请登录要开通会员的墨页账号，再确认激活。</p><AccountView account={account} /></> :
+        !done && <>
+          <p>确认将这份会员权益激活到 <strong>{account.user.username}</strong>？激活后无法转给其他账号，无需再次支付。</p>
+          <button type="button" className="rounded-full bg-[#E6C875] px-5 py-3 font-semibold text-[#141417]" disabled={busy} onClick={() => void activate()}>
+            {busy ? "正在激活…" : "确认激活"}
+          </button>
+        </>}
+      {message && <p role="status">{message}</p>}
+      <a href="#/" className="block text-sm underline">返回墨页</a>
+    </section>
+  </main>;
+}
+
 export function App() {
   const account = useSocialAccount();
   const [guestRoute, setGuestRoute] = useState<Route>(() => parseRoute(window.location.hash));
@@ -109,6 +155,9 @@ export function App() {
     );
   }
   if (account.loading) return <p role="status" className="pt-24 text-center">正在检查登录状态…</p>;
+  if (guestRoute.view === "activate") {
+    return <ActivateMembership key={guestRoute.receipt} receipt={guestRoute.receipt} account={account} />;
+  }
   if (!account.user) {
     if (guestRoute.view === "membership") {
       return (

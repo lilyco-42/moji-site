@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHmac, createHash, randomBytes } from "node:crypto";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +38,8 @@ const sample = Array.from({ length: 35 }, (_, i) => ({
     pages: ["https://media.lilyco42.top/pages/book" + i + "/" + id + ".avif"],
   })),
 }));
+const secret = randomBytes(32).toString("hex");
+const studioSecret = randomBytes(32).toString("hex");
 const runtime = new Miniflare(
   convertV4MiniflareOptions({
     modules: true,
@@ -46,7 +48,7 @@ const runtime = new Miniflare(
     compatibilityFlags: ["nodejs_compat"],
     d1Databases: ["DB"],
     r2Buckets: ["WISHES", "BOOKS"],
-    bindings: { MOJI_MODERATION_ENABLED: "1", MOJI_ADMIN_USER_ID: owner },
+    bindings: { LILYCO_RECEIPT_SECRET: secret, LILYCO_STUDIO_RECEIPT_SECRET: studioSecret, MOJI_MODERATION_ENABLED: "1", MOJI_ADMIN_USER_ID: owner },
     serviceBindings: {
       ASSETS: (req) => {
         const item = sample.find((book) =>
@@ -185,6 +187,32 @@ try {
     (await (await call(member, 1, { active: false })).json()).base,
     rules.free,
   );
+  const fulfill = "/api/membership/fulfill";
+  const sign = (order, key = studioSecret) => {
+    const encoded = Buffer.from(JSON.stringify({
+      order_id: order, product: "moji", sku: "moji_plus", tier: "plus", duration_days: 30,
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+    })).toString("base64url");
+    return encoded + "." + createHmac("sha256", key).update(encoded).digest("base64url");
+  };
+  const orderId = "ECO-" + randomBytes(16).toString("hex");
+  const receipt = sign(orderId);
+  assert.equal((await call(fulfill, 0, {receipt, expectedUserId: owner})).status, 409);
+  assert.equal((await call(fulfill, 0, {receipt: receipt + "a"})).status, 400);
+  const firstGrant = await (await call(fulfill, 0, {receipt, expectedUserId: reader})).json();
+  assert.equal(firstGrant.quota.tier, "plus");
+  assert.equal((await call(fulfill, 1, {receipt})).status, 409);
+  const wishes = await runtime.getR2Bucket("WISHES");
+  // Simulate a completed reader write followed by an interrupted order update.
+  await wishes.put("order/v1/" + orderId, JSON.stringify({userId: reader, pending: true}));
+  for (const alreadyFulfilled of [false, true]) {
+    const replay = await (await call(fulfill, 0, {receipt})).json();
+    assert.equal(replay.alreadyFulfilled, alreadyFulfilled);
+    assert.equal(replay.quota.memberUntil, firstGrant.quota.memberUntil);
+  }
+  const renewal = await (await call(fulfill, 0, {receipt: sign("ECO-" + randomBytes(16).toString("hex"), secret)})).json();
+  assert.equal(renewal.quota.memberUntil, firstGrant.quota.memberUntil + 30 * 86400000);
+  console.log("Signed membership receipt, retry, account binding and renewal passed");
   console.log(
     "Reader gate, grant binding, concurrency, daily rollover, rewards and admin membership passed",
   );

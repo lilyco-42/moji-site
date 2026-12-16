@@ -1,3 +1,4 @@
+import { html } from "hono/html";
 import {exchangeLilycoGrant} from "./lilyco-issuer";
 import {resourceStore} from "./resource-store";
 import {
@@ -289,10 +290,31 @@ export function createAuthRoutes() {
     return user ? c.json(user) : c.json({ok:false},409);
   });
 
-  auth.get("/lilyco/start", async c => {
+  auth.on(["GET", "POST"], "/lilyco/start", async c => {
     if (!lilycoAccountEnabled(c.env)) return c.notFound();
+    const current = await getSocialUser(c);
+    if (c.req.method === "POST") {
+      if (c.req.header("Origin") !== "https://moji.lilyco42.top" || !current ||
+          c.req.header("Content-Type") !== "application/x-www-form-urlencoded" ||
+          (await c.req.parseBody()).profile !== current.id) {
+        return c.text("账号发生变化，请重新进入登录页面。", 403);
+      }
+    } else if (current && !lilycoSiteToken(c)) {
+      c.header("Content-Security-Policy", "frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+      c.header("Referrer-Policy", "same-origin");
+      return c.html(html`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>确认关联 Lilyco 账号</title>
+        <main style="max-width:28rem;margin:12vh auto;padding:20px;font:16px/1.7 system-ui;overflow-wrap:anywhere">
+        <h2>关联已有墨页账号</h2>
+        <p>你正在使用 <strong>${current.username}</strong>。继续后，该账号将关联到本浏览器当前登录或接下来登录的 Lilyco 账号。</p>
+        <p>如果两个账号不都属于你，请取消并先退出原账号。</p>
+        <form method="post"><input type="hidden" name="profile" value="${current.id}">
+        <button style="min-height:44px;padding:0 20px;font-size:16px">确认关联并继续</button>
+        <a style="padding:12px" href="/">取消</a></form></main></html>`);
+    }
     c.header("Referrer-Policy", "no-referrer");
-    const result = await beginLilycoLogin(await getSocialUser(c));
+    const result = await beginLilycoLogin(current);
     c.header("Set-Cookie", result.cookie);
     return c.redirect(result.redirect, 303);
   });

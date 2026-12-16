@@ -49,7 +49,17 @@ const call = (path, cookie, enabled = "1") =>
   app.fetch(new Request(origin + path, {headers: cookie ? {Cookie: cookie} : {}}), {DB, LILYCO_ACCOUNT_ENABLED:enabled});
 const legacyCookie = "__Host-moji_session=" + legacyToken;
 assert.equal((await call("/lilyco/start", "", "0")).status, 404);
-const start = await call("/lilyco/start", legacyCookie);
+const confirm = await call("/lilyco/start", legacyCookie);
+assert.equal(confirm.status, 200);
+assert.match(await confirm.text(), /确认关联并继续/);
+assert.equal(confirm.headers.getSetCookie().length, 0);
+const accept = (profile, from = origin) => app.fetch(new Request(origin + "/lilyco/start", {
+  method: "POST", headers: {Cookie:legacyCookie, Origin:from, "Content-Type":"application/x-www-form-urlencoded"},
+  body: new URLSearchParams({profile}),
+}), {DB, LILYCO_ACCOUNT_ENABLED:"1"});
+assert.equal((await accept("another")).status,403);
+assert.equal((await accept(legacy, "https://cutout.lilyco42.top")).status,403);
+const start = await accept(legacy);
 const auth = new URL(start.headers.get("Location"));
 assert.equal(auth.origin, "https://moji.lilyco42.top");
 assert.equal(auth.searchParams.get("client_id"), "moji");

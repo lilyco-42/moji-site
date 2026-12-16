@@ -9,6 +9,7 @@ import rules from "../shared/reading.json" with { type: "json" };
 
 type Env = {
   MOJI_ARCHIVE_KEY?: string;
+  LILYCO_STUDIO_SSO?: string;
   DB: D1Database;
   WISHES: R2Bucket;
   BOOKS: R2Bucket;
@@ -217,6 +218,15 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*", // Public share metadata only, no credentialed requests.
       "Cache-Control": "public, max-age=300",
+    }});
+  }
+  if (path === "/lilyco-account" || path === "/lilyco-account.html") {
+    if (ctx.env.LILYCO_STUDIO_SSO !== "1") return ctx.next();
+    const target = url.searchParams.has("client_id")
+      ? new URL("/api/lilyco/authorize" + url.search, "https://moji.lilyco42.top")
+      : new URL("https://lilyco42.top/#/resources");
+    return new Response(null, {status: 303, headers: {
+      Location: target.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
     }});
   }
   if (path !== "/api/status/quota" && path.startsWith("/api/")) {

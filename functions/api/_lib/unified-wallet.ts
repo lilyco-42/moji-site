@@ -1,3 +1,4 @@
+import { walletUrl } from "../../../shared/billing";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import catalog from "../../../shared/ecosystem-catalog.json" with { type: "json" };
@@ -10,6 +11,7 @@ export type UnifiedWalletEnv = {
   WISHES?: R2Bucket;
   AFDIAN_USER_ID?: string;
   AFDIAN_TOKEN?: string;
+  LILYCO_CENTRAL_BILLING?: string;
   AFDIAN_CREATOR_SLUG?: string;
   AFDIAN_PLAN_URL?: string;
 };
@@ -813,12 +815,13 @@ export function unifiedWalletRoutes() {
 
   // Public catalog of independent products + unified top-up packs
   router.get("/catalog", (c) => {
+    const central = c.env.LILYCO_CENTRAL_BILLING !== "0";
     return c.json({
       currency: catalog.currency,
       pointsPerCny: catalog.pointsPerCny,
-      topupPacks: catalog.topupPacks,
+      topupPacks: central ? [] : catalog.topupPacks,
       products: catalog.products,
-      payments: {
+      payments: central ? { walletUrl, afdianConfigured: false, afdianCheckoutBase: null } : {
         afdianConfigured: Boolean(c.env.AFDIAN_USER_ID && c.env.AFDIAN_TOKEN),
         afdianCheckoutBase: c.env.AFDIAN_PLAN_URL || (c.env.AFDIAN_CREATOR_SLUG ? `https://afdian.com/a/${c.env.AFDIAN_CREATOR_SLUG}` : null),
       },
@@ -833,7 +836,7 @@ export function unifiedWalletRoutes() {
     return c.json({
       user: { id: user.id, username: user.username },
       ...snapshot,
-      payments: {
+      payments: c.env.LILYCO_CENTRAL_BILLING !== "0" ? { walletUrl, afdianConfigured: false, afdianCheckoutBase: null } : {
         afdianConfigured: Boolean(c.env.AFDIAN_USER_ID && c.env.AFDIAN_TOKEN),
       },
     });
@@ -912,6 +915,9 @@ export function unifiedWalletRoutes() {
       if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
         return c.json({ error: "拒绝跨站请求" }, 403);
       }
+      if (c.env.LILYCO_CENTRAL_BILLING !== "0") {
+        return c.json({ error: "请使用 Lilyco 钱包，墨页旧积分可继续使用", walletUrl }, 409);
+      }
       const user = await getSocialUser(c);
       if (!user) return c.json({ error: "请先登录统一账号" }, 401);
 
@@ -978,6 +984,9 @@ export function unifiedWalletRoutes() {
       if (!isAllowedWalletOrigin(c.req.url, c.req.header("origin"))) {
         return c.json({ error: "拒绝跨站请求" }, 403);
       }
+      if (c.env.LILYCO_CENTRAL_BILLING !== "0") {
+        return c.json({ error: "请使用 Lilyco 钱包，墨页旧积分可继续使用", walletUrl }, 409);
+      }
       const user = await getSocialUser(c);
       if (!user) return c.json({ error: "请先登录统一账号" }, 401);
 
@@ -987,7 +996,7 @@ export function unifiedWalletRoutes() {
       const ts = nowSec();
       const base =
         c.env.AFDIAN_PLAN_URL?.trim() ||
-        (c.env.AFDIAN_CREATOR_SLUG?.trim() ? `https://afdian.com/a/${c.env.AFDIAN_CREATOR_SLUG.trim()}` : "https://lilyco42.top/#/shop");
+        (c.env.AFDIAN_CREATOR_SLUG?.trim() ? `https://afdian.com/a/${c.env.AFDIAN_CREATOR_SLUG.trim()}` : walletUrl);
       const sep = base.includes("?") ? "&" : "?";
       const checkoutUrl = `${base}${sep}custom_order_id=${encodeURIComponent(intentId)}&remark=${encodeURIComponent(intentId)}`;
 

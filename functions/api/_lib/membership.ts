@@ -1,3 +1,4 @@
+import { membershipsUrl } from "../../../shared/billing";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import rules from "../../../shared/reading.json" with { type: "json" };
@@ -14,6 +15,7 @@ type Env = {
   ASSETS: Fetcher;
   MOJI_MODERATION_ENABLED?: string;
   LILYCO_RECEIPT_SECRET?: string;
+  LILYCO_STUDIO_RECEIPT_SECRET?: string;
 };
 
 type ShareRecord = {
@@ -194,7 +196,7 @@ async function verifySignedReceipt(receipt: string, secret: string): Promise<Ver
     !/^ECO-[a-f0-9]{32}$/.test(orderId) ||
     product !== "moji" ||
     !isPaidTier(tier) ||
-    !(durationDays > 0 && durationDays <= 365) ||
+    !Number.isSafeInteger(durationDays) || !(durationDays > 0 && durationDays <= 365) ||
     !(expiresAt > Math.floor(Date.now() / 1000))
   ) {
     return null;
@@ -399,7 +401,7 @@ export function membershipRoutes() {
   app.get("/plans", (c) => {
     return c.json({
       ok: true,
-      shopUrl: "https://lilyco42.top/#/shop?tab=ecosystem",
+      shopUrl: membershipsUrl,
       accountUrl: "https://account.lilyco42.top",
       pointsPerCny: 10,
       membershipDays: rules.membershipDays,
@@ -418,48 +420,46 @@ export function membershipRoutes() {
     async (c) => {
       const user = await getSocialUser(c);
       if (!user) return c.json({ error: "请先登录墨页账号再激活会员凭证" }, 401);
-      const secret = c.env.LILYCO_RECEIPT_SECRET?.trim();
-      if (!secret || secret.length < 16) {
+      const secrets = [c.env.LILYCO_STUDIO_RECEIPT_SECRET, c.env.LILYCO_RECEIPT_SECRET]
+        .map(value => value?.trim() || "").filter(value => value.length >= 16);
+      if (!secrets.length) {
         return c.json({ error: "站点尚未配置 LILYCO_RECEIPT_SECRET，请联系管理员" }, 503);
       }
-      const body = (await c.req.json().catch(() => null)) as { receipt?: unknown } | null;
+      const body = (await c.req.json().catch(() => null)) as { receipt?: unknown; expectedUserId?: unknown } | null;
+      if (body?.expectedUserId !== undefined && body.expectedUserId !== user.id) {
+        return c.json({ error: "登录账号已变化，请刷新页面后确认" }, 409);
+      }
       const receipt = typeof body?.receipt === "string" ? body.receipt.trim() : "";
       if (!receipt) return c.json({ error: "请提供兑换凭证" }, 400);
 
-      const verified = await verifySignedReceipt(receipt, secret);
+      let verified: VerifiedReceipt | null = null;
+      for (const secret of secrets) {
+        verified = await verifySignedReceipt(receipt, secret);
+        if (verified) break;
+      }
       if (!verified) return c.json({ error: "兑换凭证无效、已过期或签名校验失败" }, 400);
 
       const orderKey = "order/v1/" + verified.order_id;
+      const record = { orderId: verified.order_id, userId: user.id, sku: verified.sku, tier: verified.tier };
       const existing = await c.env.WISHES.get(orderKey);
       if (existing) {
-        const prev = await existing.json<{ userId?: string; tier?: string }>().catch(() => null);
-        if (prev?.userId === user.id) {
+        const prev = await existing.json<{ userId?: string; pending?: boolean }>().catch(() => null);
+        if (prev?.userId !== user.id) return c.json({ error: "该兑换凭证已被其他账号核销" }, 409);
+        if (!prev.pending) {
           const quota = await ledger(c.env.WISHES, user.id, { kind: "status" });
           return c.json({ ok: true, alreadyFulfilled: true, tier: verified.tier, quota });
         }
-        return c.json({ error: "该兑换凭证已被其他账号核销" }, 409);
+      } else {
+        const claimed = await c.env.WISHES.put(orderKey, JSON.stringify({ ...record, pending: true }),
+          { onlyIf: { etagDoesNotMatch: "*" } });
+        if (!claimed) return c.json({ error: "该兑换凭证正在处理，请稍后重试" }, 409);
       }
-
-      const claimed = await c.env.WISHES.put(
-        orderKey,
-        JSON.stringify({
-          orderId: verified.order_id,
-          userId: user.id,
-          sku: verified.sku,
-          tier: verified.tier,
-          fulfilledAt: Date.now(),
-        }),
-        { onlyIf: { etagDoesNotMatch: "*" } },
-      );
-      if (!claimed) {
-        return c.json({ error: "该兑换凭证正在处理或已核销，请勿重复提交" }, 409);
-      }
-
+      // A retry by the same account can finish an interrupted claim without adding days twice.
       const quota = await ledger(c.env.WISHES, user.id, {
-        kind: "membership",
-        active: true,
-        tier: verified.tier,
+        kind: "receipt", order: verified.order_id, tier: verified.tier,
+        days: verified.duration_days, expires: verified.expires_at * 1000,
       });
+      await c.env.WISHES.put(orderKey, JSON.stringify({ ...record, fulfilledAt: Date.now() }));
       return c.json({ ok: true, alreadyFulfilled: false, tier: verified.tier, quota });
     },
   );

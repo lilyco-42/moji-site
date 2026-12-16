@@ -1,6 +1,6 @@
+import { walletUrl, membershipsUrl } from "../shared/billing";
 import { useEffect, useState } from "react";
 import {
-  ArrowUpRight,
   BookOpen,
   Code2,
   Copy,
@@ -81,16 +81,6 @@ type UnifiedWalletResponse = {
   ledger: UnifiedLedgerItem[];
 };
 
-type TopupPack = { id: string; cny: number; points: number; label: string; badge: string };
-
-type TopupIntentState = {
-  intentId: string;
-  remark: string;
-  cny: number;
-  points: number;
-  checkoutUrl: string;
-};
-
 type StageMode = "idle" | "tiers" | "need_points" | "topup" | "api" | "ledger";
 
 const CARD_TIER_MAP: Record<"go" | "plus" | "pro", PassCardTier> = {
@@ -140,7 +130,6 @@ export function MembershipShop({
   const [plans, setPlans] = useState<PlansResponse | null>(null);
   const [devStatus, setDevStatus] = useState<DevKeyStatus | null>(null);
   const [walletInfo, setWalletInfo] = useState<UnifiedWalletResponse | null>(null);
-  const [topupPacks, setTopupPacks] = useState<TopupPack[]>([]);
   const [stage, setStage] = useState<StageMode>(embedded ? "idle" : "tiers");
   const [shutterKey, setShutterKey] = useState(0);
   const [showShutter, setShowShutter] = useState(false);
@@ -149,11 +138,6 @@ export function MembershipShop({
   const [needInfo, setNeedInfo] = useState<{ tierName: string; cost: number; missing: number } | null>(null);
 
   const [redeemingTier, setRedeemingTier] = useState<string | null>(null);
-  const [topupIntent, setTopupIntent] = useState<TopupIntentState | null>(null);
-  const [topupBusy, setTopupBusy] = useState(false);
-  const [showLegacySync, setShowLegacySync] = useState(false);
-  const [legacyToken, setLegacyToken] = useState("");
-  const [migratingLegacy, setMigratingLegacy] = useState(false);
 
   const [newPlainKey, setNewPlainKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -191,12 +175,6 @@ export function MembershipShop({
       .then((r) => (r.ok ? (r.json() as Promise<PlansResponse>) : null))
       .then((d) => {
         if (d?.ok) setPlans(d);
-      })
-      .catch(() => {});
-    void walletFetch("/catalog")
-      .then((r) => (r.ok ? (r.json() as Promise<{ topupPacks?: TopupPack[] }>) : null))
-      .then((d) => {
-        if (Array.isArray(d?.topupPacks)) setTopupPacks(d.topupPacks);
       })
       .catch(() => {});
   }, []);
@@ -272,106 +250,6 @@ export function MembershipShop({
     }
   };
 
-  const handleCreateAfdianTopup = async (packId: string) => {
-    setTopupBusy(true);
-    setToast({});
-    const fallbackPack = packs.find((p) => p.id === packId) ?? packs[0];
-    try {
-      const res = await walletFetch("/topup/afdian", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ packId }),
-      });
-      if (res.status === 429) {
-        const fallbackId = `L42-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
-        setTopupIntent({
-          intentId: fallbackId,
-          remark: fallbackId,
-          cny: fallbackPack.cny,
-          points: fallbackPack.points,
-          checkoutUrl: `https://lilyco42.top/#/shop?pack=${encodeURIComponent(packId)}`,
-        });
-        setToast({ ok: "Cloudflare 免费边缘额度临时限流，已切换直连收银台" });
-        return;
-      }
-      const data = (await res.json().catch(() => null)) as (TopupIntentState & { ok?: boolean; error?: string }) | null;
-      if (!res.ok || !data?.ok) throw new Error(data?.error || "创建失败");
-      setTopupIntent(data);
-    } catch (e) {
-      setToast({ err: e instanceof Error ? e.message : "创建失败" });
-    } finally {
-      setTopupBusy(false);
-    }
-  };
-
-  const handleCheckAfdianTopup = async () => {
-    if (!topupIntent) return;
-    setTopupBusy(true);
-    setToast({});
-    try {
-      const res = await walletFetch("/topup/afdian/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intentId: topupIntent.intentId }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        status?: string;
-        pointsCredited?: number;
-        balance?: number;
-        message?: string;
-        error?: string;
-      } | null;
-      if (!res.ok || !data?.ok) throw new Error(data?.error || "核验失败");
-      if (data.status === "paid") {
-        setBurstKey((k) => k + 1);
-        setToast({ ok: `到账 +${data.pointsCredited ?? 0} 积分` });
-        setTopupIntent(null);
-        await loadAccountState();
-      } else {
-        setToast({ ok: data.message || "待支付确认" });
-      }
-    } catch (e) {
-      setToast({ err: e instanceof Error ? e.message : "核验失败" });
-    } finally {
-      setTopupBusy(false);
-    }
-  };
-
-  const handleMigrateLegacy = async () => {
-    if (!legacyToken.trim()) return;
-    setMigratingLegacy(true);
-    setToast({});
-    try {
-      const res = await walletFetch("/migrate-legacy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ legacyToken: legacyToken.trim() }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        duplicated?: boolean;
-        migratedPaid?: number;
-        migratedBonus?: number;
-        balance?: number;
-        error?: string;
-      } | null;
-      if (!res.ok || !data?.ok) throw new Error(data?.error || "同步失败");
-      setLegacyToken("");
-      setBurstKey((k) => k + 1);
-      setToast({
-        ok: data.duplicated
-          ? `已同步过 · 余 ${data.balance ?? 0} 积分`
-          : `已同步 +${(data.migratedPaid ?? 0) + (data.migratedBonus ?? 0)} 积分`,
-      });
-      await loadAccountState();
-    } catch (e) {
-      setToast({ err: e instanceof Error ? e.message : "同步失败" });
-    } finally {
-      setMigratingLegacy(false);
-    }
-  };
-
   const handleGenerateKey = async () => {
     setBusy(true);
     setToast({});
@@ -414,16 +292,6 @@ export function MembershipShop({
     id: "go" | "plus" | "pro";
   })[];
 
-  const packs =
-    topupPacks.length > 0
-      ? topupPacks
-      : [
-          { id: "pack_100", cny: 10, points: 100, label: "¥10", badge: "轻享" },
-          { id: "pack_200", cny: 20, points: 200, label: "¥20", badge: "热门" },
-          { id: "pack_500", cny: 50, points: 500, label: "¥50", badge: "开发者" },
-          { id: "pack_1000", cny: 100, points: 1000, label: "¥100", badge: "全站" },
-        ];
-
   return (
     <section className={embedded ? "mt-6" : "rise mx-auto w-full min-w-0 max-w-4xl px-4 pb-16 pt-8"}>
       {/* Quiet, Low-Key Account & Sponsor Strip (< 30 chars) */}
@@ -436,7 +304,7 @@ export function MembershipShop({
             <span className="inline-flex items-center gap-1.5 font-mono text-sm font-bold text-[#E6C875]">
               <Wallet size={14} />
               {walletInfo.balance}
-              <span className="text-[11px] font-normal text-ink-400">积分</span>
+              <span className="text-[11px] font-normal text-ink-400">墨页旧积分</span>
             </span>
           )}
           {walletInfo?.storage === "supabase" && (
@@ -637,8 +505,8 @@ export function MembershipShop({
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#E6C875]">
                   <Wallet size={14} />
                   {stage === "need_points" && needInfo
-                    ? `${needInfo.tierName} 需 ${needInfo.cost} 积分 · 还差 ${needInfo.missing} 积分`
-                    : "统一积分充值 · ¥1 = 10 积分"}
+                    ? `${needInfo.tierName} 需 ${needInfo.cost} 墨页旧积分 · 还差 ${needInfo.missing} 积分`
+                    : "Lilyco 钱包与会员兑换"}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -659,100 +527,11 @@ export function MembershipShop({
                 </div>
               </div>
 
-              {/* Compact 3-Step Visual Guide */}
-              <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px] text-ink-300">
-                <div className="rounded-xl border border-white/10 bg-black/25 px-2 py-2">
-                  <div className="font-mono text-[#E6C875]">01</div>
-                  <div className="mt-0.5">选积分档位</div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-black/25 px-2 py-2">
-                  <div className="font-mono text-[#E6C875]">02</div>
-                  <div className="mt-0.5">爱发电支付</div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-black/25 px-2 py-2">
-                  <div className="font-mono text-[#E6C875]">03</div>
-                  <div className="mt-0.5">自动到账</div>
-                </div>
+              <p className="text-sm text-ink-300">墨页旧积分仍可在本页兑换。新充值存入 Lilyco 钱包，请到应用会员页兑换并激活。两处余额分开计算。</p>
+              <div className="mt-4 flex flex-wrap gap-4 text-sm text-[#E6C875]">
+                <a href={walletUrl} target="_blank" rel="noopener noreferrer">打开 Lilyco 钱包 ↗</a>
+                <a href={membershipsUrl} target="_blank" rel="noopener noreferrer">用钱包积分兑换会员 ↗</a>
               </div>
-
-              {/* 4 Top-Up Packs */}
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {packs.map((pack) => (
-                  <button
-                    key={pack.id}
-                    type="button"
-                    disabled={topupBusy}
-                    onClick={() => void handleCreateAfdianTopup(pack.id)}
-                    className="flex flex-col items-start rounded-xl border border-white/10 bg-black/30 p-3 text-left transition hover:border-[#D4AF37]/50 hover:bg-[#1a1711] disabled:opacity-50"
-                  >
-                    <span className="text-[10px] font-semibold text-[#E6C875]">{pack.badge}</span>
-                    <span className="mt-0.5 font-mono text-sm font-bold text-ink-100">{pack.points} 积分</span>
-                    <span className="text-[11px] text-ink-400">¥{pack.cny}</span>
-                  </button>
-                ))}
-              </div>
-
-              {topupIntent && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D4AF37]/35 bg-[#1a1711] px-3.5 py-2.5 text-xs">
-                  <span className="font-mono text-[#E6C875]">
-                    {topupIntent.intentId} · ¥{topupIntent.cny}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={topupIntent.checkoutUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[#E6C875] px-3 font-bold text-[#141417] no-underline"
-                    >
-                      去支付 <ArrowUpRight size={12} />
-                    </a>
-                    <button
-                      type="button"
-                      disabled={topupBusy}
-                      onClick={() => void handleCheckAfdianTopup()}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-white/20 px-3 text-ink-100 hover:bg-white/10 disabled:opacity-50"
-                    >
-                      <RefreshCw size={11} /> 核验
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Collapsible Legacy Sync */}
-              <div className="mt-3 flex items-center justify-between text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setShowLegacySync((v) => !v)}
-                  className="text-ink-400 underline underline-offset-4 hover:text-ink-200"
-                >
-                  {showLegacySync ? "收起老站积分同步" : "有 lilyco42.top 历史积分？点此同步"}
-                </button>
-              </div>
-
-              {showLegacySync && (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    name="moji-legacy-wallet-token"
-                    value={legacyToken}
-                    onChange={(e) => setLegacyToken(e.target.value)}
-                    placeholder="粘贴 lilyco42.top 订阅链接…"
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    className="min-w-[200px] flex-1 rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 font-mono text-xs text-ink-100 outline-none focus:border-[#E6C875]"
-                  />
-                  <button
-                    type="button"
-                    disabled={migratingLegacy || !legacyToken.trim()}
-                    onClick={() => void handleMigrateLegacy()}
-                    className="inline-flex min-h-8 items-center rounded-lg bg-[#E6C875] px-3.5 text-xs font-bold text-[#141417] disabled:opacity-50"
-                  >
-                    {migratingLegacy ? "同步中…" : "同步"}
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
@@ -760,7 +539,7 @@ export function MembershipShop({
           {stage === "ledger" && (
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-ink-200">积分流水</span>
+                <span className="font-semibold text-ink-200">墨页旧积分流水</span>
                 <button type="button" onClick={() => setStage("idle")} className="text-ink-400 hover:text-ink-100">
                   <X size={14} />
                 </button>
@@ -891,7 +670,7 @@ export function MembershipShop({
             open={true}
             onClose={() => setSelectedTier(null)}
             title={`墨页 ${selectedTier.name} · ${pts} 积分`}
-            subtitle={`30 天独立权益 · 当前余额 ${bal} 积分`}
+            subtitle={`30 天独立权益 · 墨页旧余额 ${bal} 积分`}
             desktopPreview={
               <div className="space-y-3">
                 {previewCard(false)}
@@ -936,7 +715,7 @@ export function MembershipShop({
                   className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6C875] font-bold text-[#141417] transition hover:brightness-105"
                 >
                   <Wallet size={14} />
-                  还差 {missing} 积分 · 去充值
+                  旧积分不足 · 查看钱包兑换方式
                 </button>
               ) : (
                 <button

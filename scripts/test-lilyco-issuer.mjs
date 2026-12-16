@@ -14,17 +14,20 @@ const {outputFiles} = await build({
 const origin = "https://moji.lilyco42.top";
 const challengeId = "1".repeat(32);
 const fakeToken = "test-subscription-token";
-async function testBackend(backend) {
+async function testBackend(backend, studio = false) {
+  const grants = new Map();
   let emails = 0;
-  const runtime = new Miniflare(convertV4MiniflareOptions({
-    modules: true,
-    script: outputFiles[0].text,
-    compatibilityDate: "2026-12-01",
-    bindings: {LILYCO_STORE: backend, LILYCO_ACCOUNT_ENABLED: "1"},
-    ...(backend === "r2" ? {r2Buckets:["WISHES"],d1Databases:["DB"]} : {d1Databases:["DB"]}),
-    async outboundService(request) {
+  async function outboundService(request) {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://lilyco42.top");
+      if (url.pathname === "/api/v1/account/token") {
+        const {client_id, code, code_verifier} = await request.json();
+        if (!grants.has(code) || client_id !== "issuer" || proof(code_verifier) !== grants.get(code)) {
+          return new Response(null, {status:401});
+        }
+        grants.delete(code);
+        return Response.json({id: "studio-subject", owner_id: 42});
+      }
       const reply = data => Response.json({ok: true, data});
       if (url.pathname === "/api/v1/auth/password/login") {
         const body = await request.json();
@@ -43,7 +46,14 @@ async function testBackend(backend) {
       }
       assert.equal(url.pathname, "/api/v1/me/" + fakeToken);
       return reply({user: {id: 42}});
-    },
+    }
+  const runtime = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: outputFiles[0].text,
+    compatibilityDate: "2026-12-01",
+    bindings: {LILYCO_STUDIO_SSO: "0", LILYCO_STORE: backend, LILYCO_ACCOUNT_ENABLED: "1"},
+    ...(backend === "r2" ? {r2Buckets:["WISHES"],d1Databases:["DB"]} : {d1Databases:["DB"]}),
+    outboundService,
   }));
 
   const call = (path, options) => runtime.dispatchFetch(origin + "/api/lilyco" + path, {redirect: "manual", ...options});
@@ -79,6 +89,50 @@ async function testBackend(backend) {
     assert.match(identity.id, /^[a-f0-9-]{36}$/);
     const verifier = random();
     const state = random();
+    if (studio) {
+      // Upgrade the existing issuer in place to verify a legacy account keeps its subject.
+      await runtime.setOptions(convertV4MiniflareOptions({
+        modules: true, script: outputFiles[0].text, compatibilityDate:"2026-12-01",
+        bindings:{LILYCO_STUDIO_SSO:"1",LILYCO_STORE:backend,LILYCO_ACCOUNT_ENABLED:"1"},
+        ...(backend === "r2" ? {r2Buckets:["WISHES"],d1Databases:["DB"]} : {d1Databases:["DB"]}),
+        outboundService,
+      }));
+      assert.equal((await post("/login",password,{Origin:origin})).status,409);
+      assert.equal((await post("/email",{email:"reader@example.com"},{Origin:origin})).status,409);
+      const apps = {moji: origin + "/api/account/lilyco/callback",
+        music:"https://music.lilyco42.top/api/account/callback",
+        cutout:"https://cutout.lilyco42.top/api/auth/lilyco/callback"};
+      const flows = [];
+      for (const [client_id, target] of Object.entries(apps)) {
+        const start = await authorize(client_id, state, verifier, session);
+        assert.equal(start.status, 303);
+        const url = new URL(start.headers.get("location"));
+        assert.equal(url.origin + url.pathname, "https://lilyco42.top/api/v1/account/authorize");
+        assert.equal(url.searchParams.get("client_id"), "issuer");
+        assert.notEqual(url.searchParams.get("state"), state);
+        const code = random();
+        grants.set(code, url.searchParams.get("code_challenge"));
+        const path = "/studio/callback?" + new URLSearchParams({code, state: url.searchParams.get("state")});
+        assert.equal((await call(path)).status,400);
+        assert.match(start.headers.getSetCookie()[0], /Secure; HttpOnly; SameSite=Lax/);
+        flows.push({path, client_id, target, cookie: cookie(start)});
+      }
+      const cookies = flows.map(f => f.cookie).join("; ");
+      for (const flow of flows.reverse()) {
+        const response = await call(flow.path, withCookie(cookies));
+        assert.equal(response.status,303);
+        assert.match(response.headers.getSetCookie()[0], /Max-Age=0/);
+        const dest = new URL(response.headers.get("location"));
+        assert.equal(dest.origin + dest.pathname,flow.target);
+        assert.equal(dest.searchParams.get("state"),state);
+        const grant = {client_id:flow.client_id,code:dest.searchParams.get("code"),code_verifier:verifier};
+        assert.deepEqual(await (await post("/token",grant)).json(),identity);
+        assert.equal((await post("/token",grant)).status,401);
+        assert.equal((await call(flow.path,withCookie(cookies))).status,401);
+      }
+      console.log(backend + ": Studio SSO preserved existing subjects across three clients, parallel tabs and replays");
+      return;
+    }
     const unsigned = await authorize("moji", state, verifier);
     assert.equal(unsigned.status, 303);
     assert.equal(new URL(unsigned.headers.get("Location")).pathname, "/lilyco-account");
@@ -166,3 +220,6 @@ async function testBackend(backend) {
 await testBackend("d1");
 await testBackend("r2");
 console.log("Lilyco issuer passed D1 and R2 provisioning, password and email proof, identity, PKCE, replay and logout checks");
+
+await testBackend("d1", true);
+await testBackend("r2", true);

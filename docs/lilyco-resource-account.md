@@ -1,10 +1,19 @@
 # Lilyco resource sign-in
 
-The public account page is [Lilyco Account](https://moji.lilyco42.top/lilyco-account).
-Cloudflare Pages runs the authorization endpoints. The existing Lilyco service
-verifies passwords and delivers email codes through Resend. The authorization
-service resolves a successful proof to the existing account ID and assigns it a
-stable UUID in the configured account store.
+With `LILYCO_STUDIO_SSO=1`, the [account center](https://lilyco42.top/#/resources)
+uses Studio as the password/email and browser session authority. The old Moji
+account page redirects there. Each client keeps its existing PKCE flow. The
+Moji issuer starts a separate PKCE flow with a ten-minute host-only cookie,
+redeems the one-time Studio code server-side, and looks up the existing
+D1/R2 mapping by owner ID. It issues a short-lived downstream grant under
+the existing UUID. Neither user IDs from forms nor matching email addresses
+can join accounts. Existing legacy community profiles require confirmation.
+
+Release Studio with the fixed issuer callback first. Publish each application's
+logout helper (music under /app/, the other two at the root). Then enable the
+issuer bridge. Verify all three callbacks and app-local session revocation.
+Set `LILYCO_STUDIO_SSO=0` to roll back the issuer without changing storage.
+Browser logout is scoped to this browser; other devices are not revoked.
 
 Passwords, email codes, subscription tokens and email addresses are absent from
 the account records. R2 stores digests of session and authorization tokens.

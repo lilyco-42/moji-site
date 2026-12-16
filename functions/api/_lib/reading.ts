@@ -12,6 +12,7 @@ type Daily = {
   works: string[];
   tasks: Task[];
   memberUntil: number;
+  receipts?: Record<string, number>;
   tier?: Exclude<MemberTier, "free">;
   shares?: number;
   apiCalls?: number;
@@ -21,6 +22,7 @@ type Change =
   | { kind: "read" | "check"; work: string }
   | { kind: "reward"; task: Task }
   | { kind: "membership"; active: boolean; tier?: Exclude<MemberTier, "free"> }
+  | { kind: "receipt"; order: string; tier: Exclude<MemberTier, "free">; days: number; expires: number }
   | { kind: "share" }
   | { kind: "api_call" }
   | { kind: "status" };
@@ -73,10 +75,24 @@ export function transition(old: Daily | null, change: Change, now: number) {
           tasks: [],
           memberUntil: old?.memberUntil ?? 0,
           tier: old?.tier,
+          receipts: old?.receipts,
           shares: 0,
           apiCalls: 0,
         };
   let changed = false;
+  // Store the replay marker with the entitlement in the same conditional R2 write.
+  if (change.kind === "receipt") {
+    if (change.expires <= now) throw new Error("receipt_expired");
+    const receipts = Object.fromEntries(Object.entries(state.receipts ?? {}).filter(([, until]) => until > now));
+    if (!receipts[change.order]) {
+      receipts[change.order] = change.expires;
+      state.receipts = receipts;
+      const start = state.tier === change.tier ? Math.max(now, state.memberUntil) : now;
+      state.memberUntil = start + change.days * 86400000;
+      state.tier = change.tier;
+      changed = true;
+    }
+  }
   if (change.kind === "membership") {
     const targetTier = change.active ? (change.tier ?? "go") : undefined;
     const currentlyActive = state.memberUntil > now;

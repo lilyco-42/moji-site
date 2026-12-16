@@ -1,6 +1,7 @@
 export type ResourceStore = D1Database | R2Bucket;
 export type ResourceBindings = {
   LILYCO_STORE?: string;
+  LILYCO_STUDIO_SSO?: string;
   WISHES?: R2Bucket;
   MOJI_CATALOG_DB?: D1Database;
   DB?: D1Database;
