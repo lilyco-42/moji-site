@@ -1,0 +1,11 @@
+# 墨页漫画 Moji Comics (moji.lilyco42.top)
+
+> Ad-free manga reader with 100,000+ titles, millisecond multi-alias fuzzy search (Chinese / Japanese / English), cloud bookshelf sync, daily free reading check-in, and Lilyco unified SSO.
+
+## Key Links
+- Home & Curated Showcase: https://moji.lilyco42.top/
+- Interactive OpenAPI 3.1 Docs: https://moji.lilyco42.top/docs/
+- OpenAPI 3.1 Schema JSON: https://moji.lilyco42.top/openapi.json
+- Reading & Membership Guide: https://lilyco42.top/guides/moji-manga/
+- Lilyco All-Feature Guide Hub: https://lilyco42.top/guides/
+- Main Lilyco OpenAPI Docs: https://lilyco42.top/docs
