@@ -1,0 +1,300 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "墨页漫画（Moji）全功能开放 API 文档",
+    "version": "2.0.0",
+    "description": "墨页漫画（moji.lilyco42.top）完整 OpenAPI 3.1.0 规范，覆盖十万册漫画检索与别名映射、榜单与推荐、在线/本地/多源章节阅读与封面代理、社区评论与收藏互动、Lilyco 统一账号 SSO、阅读会员与积分钱包、以及面向开发者的 /api/v1/manga/* 开放接口。\n\n- 墨页漫画使用与签到指南：https://lilyco42.top/guides/moji-manga/\n- Lilyco 全功能引导中心：https://lilyco42.top/guides/\n- Lilyco 主站 OpenAPI 3.1 文档：https://lilyco42.top/docs"
+  },
+  "servers": [
+    {
+      "url": "https://moji.lilyco42.top",
+      "description": "墨页漫画生产边缘站点（Cloudflare Pages + Functions）"
+    }
+  ],
+  "tags": [
+    { "name": "Catalog & Search", "description": "十万册书目检索、热门榜单、作品详情、别名与离线索引" },
+    { "name": "Reader & Sources", "description": "章节拉取、多源检索、封面与安全图片中转代理" },
+    { "name": "Social & Reactions", "description": "书架收藏、点赞/互动、书评、个性化推荐与周榜归档" },
+    { "name": "Auth & SSO", "description": "Lilyco 统一账号 OAuth2 SSO、邮箱/密码登录与设备会话管理" },
+    { "name": "Membership & Wallet", "description": "漫画会员套餐、积分兑换、试读分享链接与开发 Key 管理" },
+    { "name": "Developer Manga API v1", "description": "面向外部工具与机器人的 /api/v1/manga/* 公开开发者接口" },
+    { "name": "System & Admin", "description": "健康检查、站点配额状态与后台管理接口" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "SessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "moji_session",
+        "description": "墨页登录会话 Cookie（兼容 Lilyco SSO 统一会话）"
+      },
+      "DevApiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "在 /api/membership/dev-keys 申请的开发者 API Key"
+      }
+    }
+  },
+  "paths": {
+    "/api/health": {
+      "get": { "tags": ["System & Admin"], "summary": "墨页主 API 健康检查", "responses": { "200": { "description": "健康状态" } } }
+    },
+    "/api/social/health": {
+      "get": { "tags": ["System & Admin"], "summary": "社区与数据库（Hyperdrive/Postgres/D1）健康检查", "responses": { "200": { "description": "社区库状态" } } }
+    },
+    "/api/status/quota": {
+      "get": { "tags": ["System & Admin"], "summary": "查询当前站点访问配额与读取水位状态", "responses": { "200": { "description": "配额水位 JSON" } } }
+    },
+    "/api/offline-index": {
+      "get": { "tags": ["Catalog & Search"], "summary": "获取公开离线漫画包夸克镜像索引清单", "responses": { "200": { "description": "离线索引 JSON" } } }
+    },
+    "/api/trending": {
+      "get": { "tags": ["Catalog & Search"], "summary": "获取当前热门漫画榜单", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "热门作品列表" } } }
+    },
+    "/api/search": {
+      "get": {
+        "tags": ["Catalog & Search"],
+        "summary": "多别名模糊搜索漫画书目（支持中日英标题与漏字检索）",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "匹配书目列表" } }
+      }
+    },
+    "/api/series/{id}": {
+      "get": {
+        "tags": ["Catalog & Search"],
+        "summary": "获取指定漫画作品详情与章节列表",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "作品元数据与章节" } }
+      }
+    },
+    "/api/aliases": {
+      "get": { "tags": ["Catalog & Search"], "summary": "获取作品多语言别名映射表", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "别名列表" } } }
+    },
+    "/api/alias": {
+      "post": { "tags": ["Catalog & Search"], "summary": "提交或更新作品别名映射", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "已保存" } } }
+    },
+    "/api/alias/{name}": {
+      "delete": {
+        "tags": ["Catalog & Search"],
+        "summary": "删除指定别名映射",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "已删除" } }
+      }
+    },
+    "/api/request": {
+      "post": { "tags": ["Catalog & Search"], "summary": "提交缺书/求书心愿单请求", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "已受理" } } }
+    },
+    "/api/requests": {
+      "get": { "tags": ["Catalog & Search"], "summary": "查询已提交的求书心愿单列表", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "心愿单列表" } } }
+    },
+    "/api/catalog-cover/{id}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "获取书目封面元数据与安全封面 URL",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "封面地址" } }
+      }
+    },
+    "/api/catalog-cover-image/{id}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "直接读取书目封面图片流",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "图片二进制流" } }
+      }
+    },
+    "/api/md/find": {
+      "get": { "tags": ["Reader & Sources"], "summary": "在 MangaDex 源检索匹配作品", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "候选作品" } } }
+    },
+    "/api/md/series/{mangaId}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "获取 MangaDex 源作品详情与章节清单",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "mangaId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "作品与章节" } }
+      }
+    },
+    "/api/md/chapter/{chapterId}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "获取 MangaDex 章节图片页签发列表",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "chapterId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "签发页列表与阅读配额" } }
+      }
+    },
+    "/api/mw/find": {
+      "get": { "tags": ["Reader & Sources"], "summary": "在扩展漫画源检索作品", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "匹配结果" } } }
+    },
+    "/api/mw/catalog": {
+      "get": { "tags": ["Reader & Sources"], "summary": "分页浏览扩展源分类书库", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "分类书库" } } }
+    },
+    "/api/mw/series/{comicId}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "获取扩展源作品详情与章节列表",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "comicId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "作品详情" } }
+      }
+    },
+    "/api/mw/chapter/{chapterId}": {
+      "get": {
+        "tags": ["Reader & Sources"],
+        "summary": "获取扩展源章节阅读图片列表",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "chapterId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "章节页列表" } }
+      }
+    },
+    "/api/social/archive-week": {
+      "get": { "tags": ["Social & Reactions"], "summary": "获取公开精选每周热读榜归档（游客可访问）", "responses": { "200": { "description": "周榜精选作品" } } }
+    },
+    "/api/social/rank": {
+      "get": { "tags": ["Social & Reactions"], "summary": "获取站内互动综合排行榜", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "互动排行" } } }
+    },
+    "/api/social/favorites": {
+      "get": { "tags": ["Social & Reactions"], "summary": "获取当前账号云书架收藏列表", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "书架收藏" } } }
+    },
+    "/api/social/works/{id}": {
+      "get": {
+        "tags": ["Social & Reactions"],
+        "summary": "获取作品站内点赞、收藏与书评列表",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "作品互动摘要与评论" } }
+      }
+    },
+    "/api/social/works/{id}/reaction/{kind}": {
+      "put": {
+        "tags": ["Social & Reactions"],
+        "summary": "点赞或收藏/取消收藏指定漫画作品",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "kind", "in": "path", "required": true, "schema": { "type": "string", "enum": ["like", "favorite"] } }
+        ],
+        "responses": { "200": { "description": "更新后的互动状态" } }
+      }
+    },
+    "/api/social/works/{id}/comments": {
+      "post": {
+        "tags": ["Social & Reactions"],
+        "summary": "发表漫画书评",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "书评已发布" } }
+      }
+    },
+    "/api/social/works/{id}/comments/{comment}": {
+      "delete": {
+        "tags": ["Social & Reactions"],
+        "summary": "删除本人发表的漫画书评",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "comment", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "已删除" } }
+      }
+    },
+    "/api/recommendations/related/{workId}": {
+      "get": {
+        "tags": ["Social & Reactions"],
+        "summary": "获取与指定作品相似的推荐漫画",
+        "security": [{ "SessionCookie": [] }],
+        "parameters": [{ "name": "workId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "相似推荐列表" } }
+      }
+    },
+    "/api/recommendations/preference": {
+      "put": { "tags": ["Social & Reactions"], "summary": "更新个人阅读偏好标签", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "偏好已更新" } } },
+      "delete": { "tags": ["Social & Reactions"], "summary": "重置个人阅读偏好", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "已重置" } } }
+    },
+    "/api/account/session": {
+      "get": { "tags": ["Auth & SSO"], "summary": "查询当前登录会话、昵称与阅读额度", "responses": { "200": { "description": "当前会话信息" } } }
+    },
+    "/api/account/login": {
+      "post": { "tags": ["Auth & SSO"], "summary": "使用账号密码登录墨页漫画", "responses": { "200": { "description": "登录成功" } } }
+    },
+    "/api/account/register": {
+      "post": { "tags": ["Auth & SSO"], "summary": "注册墨页漫画账号", "responses": { "201": { "description": "注册成功" } } }
+    },
+    "/api/account/logout": {
+      "post": { "tags": ["Auth & SSO"], "summary": "退出登录并清除会话", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "已退出" } } }
+    },
+    "/api/account/lilyco/callback": {
+      "get": { "tags": ["Auth & SSO"], "summary": "Lilyco 统一账号 OAuth2 PKCE 登录回调", "responses": { "302": { "description": "签发会话并跳转" } } }
+    },
+    "/api/lilyco/authorize": {
+      "get": { "tags": ["Auth & SSO"], "summary": "Lilyco 生态联合授权端点", "responses": { "302": { "description": "跳转授权流程" } } }
+    },
+    "/api/lilyco/token": {
+      "post": { "tags": ["Auth & SSO"], "summary": "使用授权码换取 Lilyco 生态令牌", "responses": { "200": { "description": "Access Token" } } }
+    },
+    "/api/membership/plans": {
+      "get": { "tags": ["Membership & Wallet"], "summary": "获取墨页漫画会员档位与权益说明（公开）", "responses": { "200": { "description": "会员套餐列表" } } }
+    },
+    "/api/membership/wallet": {
+      "get": { "tags": ["Membership & Wallet"], "summary": "查询漫画站积分钱包与会员有效期", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "余额与到期时间" } } }
+    },
+    "/api/membership/redeem": {
+      "post": { "tags": ["Membership & Wallet"], "summary": "使用积分或兑换码开通墨页漫画会员", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "会员已生效" } } }
+    },
+    "/api/membership/share": {
+      "post": { "tags": ["Membership & Wallet"], "summary": "生成免登章节限时试读分享链接", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "试读分享令牌 sh_*" } } }
+    },
+    "/api/membership/share/{token}": {
+      "get": {
+        "tags": ["Membership & Wallet"],
+        "summary": "通过试读分享令牌免登查看指定试读章节",
+        "parameters": [{ "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "试读章节内容" } }
+      }
+    },
+    "/api/membership/dev-keys": {
+      "get": { "tags": ["Membership & Wallet"], "summary": "查看当前账号已签发的开发者 API Key", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "Key 列表" } } },
+      "post": { "tags": ["Membership & Wallet"], "summary": "创建新的开发者 API Key", "security": [{ "SessionCookie": [] }], "responses": { "201": { "description": "新建 Key" } } },
+      "delete": { "tags": ["Membership & Wallet"], "summary": "吊销开发者 API Key", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "已吊销" } } }
+    },
+    "/api/wallet/catalog": {
+      "get": { "tags": ["Membership & Wallet"], "summary": "获取统一钱包应用会员 SKU 目录", "responses": { "200": { "description": "SKU 目录" } } }
+    },
+    "/api/wallet/me": {
+      "get": { "tags": ["Membership & Wallet"], "summary": "查询当前用户跨应用统一钱包与权益", "security": [{ "SessionCookie": [] }], "responses": { "200": { "description": "钱包与权益" } } }
+    },
+    "/api/v1/manga/openapi.json": {
+      "get": { "tags": ["Developer Manga API v1"], "summary": "获取 Manga Developer API v1 子规范", "responses": { "200": { "description": "OpenAPI JSON" } } }
+    },
+    "/api/v1/manga/hot": {
+      "get": { "tags": ["Developer Manga API v1"], "summary": "开发者 API：获取热门漫画列表", "security": [{ "DevApiKey": [] }], "responses": { "200": { "description": "热门作品" } } }
+    },
+    "/api/v1/manga/search": {
+      "get": {
+        "tags": ["Developer Manga API v1"],
+        "summary": "开发者 API：按关键词检索漫画",
+        "security": [{ "DevApiKey": [] }],
+        "parameters": [{ "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "搜索结果" } }
+      }
+    },
+    "/api/v1/manga/series/{id}": {
+      "get": {
+        "tags": ["Developer Manga API v1"],
+        "summary": "开发者 API：查询作品详情与元数据",
+        "security": [{ "DevApiKey": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "作品元数据" } }
+      }
+    },
+    "/openapi.json": {
+      "get": { "tags": ["System & Admin"], "summary": "获取墨页漫画全站 OpenAPI 3.1.0 JSON 规范", "responses": { "200": { "description": "OpenAPI 3.1.0 Document" } } }
+    }
+  }
+}
