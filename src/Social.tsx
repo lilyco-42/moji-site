@@ -2,7 +2,24 @@ import {Daily} from "./Reading";
 import rules from "../shared/reading.json";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, Heart, Loader2, LogIn, MessageCircle, Reply, UserRound } from "lucide-react";
+import { Bookmark, BookOpen, ChevronLeft, ChevronRight, Cloud, Download, Heart, Loader2, LogIn, MessageCircle, Reply, Search, Sparkles, UserRound } from "lucide-react";
+
+const GUEST_SHOWCASE = [
+  { title: "葬送的芙莉莲", tag: "奇幻 · 治愈", desc: "勇者一行冒险结束后的漫长旅途与回忆" },
+  { title: "进击的巨人", tag: "热血 · 悬疑", desc: "高墙之外的真相与人类命运的终极抉择" },
+  { title: "海贼王 One Piece", tag: "冒险 · 经典", desc: "伟大航路全卷收录，支持多别名秒搜" },
+  { title: "剑风传奇 Berserk", tag: "暗黑 · 史诗", desc: "高清原图逐页翻阅，支持单双页切换" },
+  { title: "电锯人 Chainsaw Man", tag: "动作 · 鬼才", desc: "连载实时追更，阅读进度多端云同步" },
+  { title: "一人之下", tag: "国漫 · 异人", desc: "支持中/日/英混合检索与同字异序召回" },
+  { title: "鬼灭之刃", tag: "热血 · 完结", desc: "全卷完整收录，支持离线缓存包导入" },
+  { title: "咒术回战", tag: "奇幻 · 战斗", desc: "每日签到领阅读额度，无弹窗无广告" },
+];
+
+const GUEST_FEATURES = [
+  { icon: Search, title: "十万册秒级模糊检索", desc: "支持中/日/英别名、漏字与异序匹配，找书不再靠翻目录。" },
+  { icon: BookOpen, title: "纯净无广沉浸阅读", desc: "单页 / 双页 / 条漫随心切换，自动记忆上次读到的页码。" },
+  { icon: Cloud, title: "多端书架与离线缓存", desc: "网页、Android、Windows、macOS、Linux 一账号同步。" },
+];
 
 import { api, type User, type useSocialAccount } from "./social-session";
 
@@ -122,13 +139,13 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
     finally{setEmailBusy(false);}
   }
   return (
-    <div className="rise mx-auto w-full min-w-0 max-w-2xl px-4 pb-16 pt-8">
+    <div className={"rise mx-auto w-full min-w-0 px-4 pb-16 pt-8 " + (!user && !legacy && !resetMode ? "max-w-3xl" : "max-w-2xl")}>
       <h1 className="flex items-center gap-2 text-[22px] font-semibold tracking-tight text-ink-100">
         {user ? <Bookmark size={19} aria-hidden="true" /> : <UserRound size={19} aria-hidden="true" />}
-        {user ? "我的收藏" : resetMode ? "重置旧墨页密码" : register ? "注册墨页账号" : "登录墨页"}
+        {user ? "我的收藏" : resetMode ? "重置旧墨页密码" : register ? "注册墨页账号" : "墨页 · 十万册漫画免费无广阅读"}
       </h1>
-      <p className="mt-1 text-sm text-ink-400">
-        {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "登录后才能搜索、阅读和参与社区。"}
+      <p className="mt-1.5 text-sm text-ink-400">
+        {user ? "在这里继续阅读喜欢的作品。" : resetMode ? "通过账号已绑定的邮箱获取 8 位验证码并重设密码。" : "免费无广告 · 十万册书目秒级检索 · 多端书架云同步 · 每日签到领额度"}
       </p>
       {account.problem && <div className="mt-4 rounded-xl border border-white/20 p-3 text-sm">
         <p role="alert">{account.problem}</p>
@@ -141,13 +158,21 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
             <p className={muted}>已通过 Lilyco 账号登录</p>
           ) : (
             <>
-              <a href="/api/account/lilyco/start" className={primary + " w-full"}>
-                <LogIn size={16} aria-hidden="true" />
-                {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录"}
-              </a>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a href="/api/account/lilyco/start" className={primary + " flex-1 min-w-[200px]"}>
+                  <LogIn size={16} aria-hidden="true" />
+                  {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录 / 注册"}
+                </a>
+                {!user && (
+                  <a href="https://lilyco42.top/downloads/" target="_blank" rel="noreferrer" className={button}>
+                    <Download size={14} aria-hidden="true" />
+                    下载客户端
+                  </a>
+                )}
+              </div>
               <p className={muted}>
                 {user ? "关联后，可用 Lilyco 账号继续访问这份收藏和评论。" :
-                  "使用 lilyco42.top 的账号和密码。下一页也可以注册或找回密码。"}
+                  "30 秒免费注册（支持免邮箱快捷建号），与 Lyco Music、AI 绘图一账号互通。"}
               </p>
             </>
           )}
@@ -163,6 +188,52 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
             </button>
             {legacy && <p className={muted}>这里只验证旧墨页密码。要保留原收藏，请先登录旧账号，再选择「关联 Lilyco 账号」。</p>}
           </>}
+        </div>
+      )}
+      {!user && !legacy && !resetMode && !account.loading && (
+        <div className="mt-8 space-y-8">
+          <section aria-label="核心特性" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {GUEST_FEATURES.map((f) => {
+              const Icon = f.icon;
+              return (
+                <div key={f.title} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-ink-100">
+                    <Icon size={15} className="shrink-0 text-ink-300" aria-hidden="true" />
+                    <span>{f.title}</span>
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-ink-400">{f.desc}</p>
+                </div>
+              );
+            })}
+          </section>
+
+          <section aria-label="站内精选书目预览">
+            <div className="mb-3 flex items-center justify-between px-0.5">
+              <h2 className="flex items-center gap-1.5 text-[13px] font-medium text-ink-200">
+                <Sparkles size={14} aria-hidden="true" />
+                <span>站内热门收录精选（登录后解锁全站十万册）</span>
+              </h2>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {GUEST_SHOWCASE.map((item) => (
+                <a
+                  key={item.title}
+                  href={unified ? "/api/account/lilyco/start" : "#"}
+                  onClick={(e) => { if (!unified) { e.preventDefault(); setRegister(true); } }}
+                  className="group flex flex-col justify-between rounded-xl border border-white/10 bg-white/[0.025] p-3.5 transition hover:border-white/25 hover:bg-white/[0.05]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[14px] font-medium text-ink-100 group-hover:text-white">{item.title}</span>
+                    <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-ink-400">{item.tag}</span>
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-ink-400">{item.desc}</p>
+                  <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-ink-300 group-hover:text-ink-100">
+                    登录后阅读 <ChevronRight size={12} aria-hidden="true" />
+                  </span>
+                </a>
+              ))}
+            </div>
+          </section>
         </div>
       )}
       {account.loading ? (
