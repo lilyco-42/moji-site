@@ -266,6 +266,13 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
   if (
+    (path === "/baidu_verify_codeva-pUVK9QZWV0.html" || path === "/baidu_verify_codeva-pUVK9QZWV0") &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD")
+  )
+    return new Response(ctx.request.method === "HEAD" ? null : "486a5beba91fc666350904de9dd696bc", {
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+    });
+  if (
     (path === "/" || path === "/index.html") &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD")
   )
