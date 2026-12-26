@@ -1,1 +1,20 @@
-{"version":1,"include":["/*"],"exclude":["/offline-mirrors.json","/moji-archive.wasm","/assets/*","/favicon.svg","/robots.txt","/sitemap.xml","/404.html","/lilyco-logout","/lilyco-logout.html","/lilyco-account.js","/lilyco-account.css"]}
+{
+  "version": 1,
+  "include": [
+    "/*"
+  ],
+  "exclude": [
+    "/offline-mirrors.json",
+    "/moji-archive.wasm",
+    "/assets/*",
+    "/favicon.svg",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/404.html",
+    "/lilyco-logout",
+    "/lilyco-logout.html",
+    "/lilyco-account.js",
+    "/lilyco-account.css",
+    "/baidu_verify_codeva-pUVK9QZWV0.html"
+  ]
+}
