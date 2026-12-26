@@ -1,2 +1,9 @@
 User-agent: *
-Disallow: /
+Allow: /
+Disallow: /api/
+Disallow: /pages/
+Disallow: /covers/
+Disallow: /search/
+Disallow: /lilyco-account
+
+Sitemap: https://moji.lilyco42.top/sitemap.xml

@@ -207,9 +207,69 @@ async function reader(ctx: Ctx, user: string, url: URL) {
     );
   return localBook ? local(ctx, user, url) : online(ctx, user);
 }
+const CDN_ASSETS =
+  "https://lilyco-d3gxcay0md44930a2-1542625266.tcloudbaseapp.com/moji/assets/";
+const cdnReady = new Map<string, { ok: boolean; until: number }>();
+
+async function isCdnAssetReady(assetName: string, origin: string) {
+  const key = `${origin}|${assetName}`;
+  const cached = cdnReady.get(key);
+  const now = Date.now();
+  if (cached && cached.until > now) return cached.ok;
+  let ok = false;
+  try {
+    const res = await fetch(`${CDN_ASSETS}${assetName}`, {
+      method: "HEAD",
+      headers: { Origin: origin },
+      signal: AbortSignal.timeout(1500),
+    });
+    const acao = res.headers.get("access-control-allow-origin") || "";
+    ok = res.ok && (acao === origin || acao === "*");
+  } catch {
+    ok = false;
+  }
+  if (cdnReady.size >= 32) cdnReady.clear();
+  cdnReady.set(key, { ok, until: now + (ok ? 300_000 : 60_000) });
+  return ok;
+}
+
+async function serveShell(ctx: Ctx, url: URL) {
+  const res =
+    url.pathname === "/index.html"
+      ? await ctx.env.ASSETS.fetch(new Request(new URL("/", url), ctx.request))
+      : await ctx.next();
+  if (!res.ok) return res;
+  const rawCountry = String(
+    (ctx.request as Request & { cf?: { country?: string } }).cf?.country ||
+      ctx.request.headers.get("CF-IPCountry") ||
+      "",
+  ).toUpperCase();
+  const isCN = rawCountry === "CN";
+  const html = await res.text();
+  const entry = html.match(/src="\/assets\/(index-[^"]+\.js)"/)?.[1];
+  const useCdn = isCN && !!entry && (await isCdnAssetReady(entry, url.origin));
+  const body = useCdn ? html.replaceAll('"/assets/', `"${CDN_ASSETS}`) : html;
+  const headers = new Headers(res.headers);
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", "private, max-age=60, stale-while-revalidate=600");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set("X-Moji-Assets", useCdn ? "cloudbase-cn" : isCN ? "origin-fallback" : "origin");
+  headers.delete("Content-Length");
+  return new Response(ctx.request.method === "HEAD" ? null : body, {
+    status: res.status,
+    headers,
+  });
+}
+
 export const onRequest: PagesFunction<Env> = async (ctx) => {
   const url = new URL(ctx.request.url),
     path = url.pathname;
+  if (
+    (path === "/" || path === "/index.html") &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD")
+  )
+    return serveShell(ctx, url);
   if (path.startsWith("/api/archive-store/")) return archiveStore(ctx.request, ctx.env, path.slice("/api/archive-store/".length));
   if (path === "/api/offline-index" && ctx.request.method === "GET") {
     const index = await ctx.env.WISHES.get("offline/index.json");
