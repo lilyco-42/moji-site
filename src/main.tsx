@@ -170,8 +170,8 @@ export function App() {
       <div className="flex items-center justify-between px-4 pt-12">
         <div className="flex items-center gap-2 text-lg font-semibold"><BookOpen aria-hidden/>墨页</div>
         <div className="flex items-center gap-2">
-          <a href="#/offline" className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-200 no-underline hover:bg-white/10">离线缓存 / 客户端</a>
-          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-ink-400">免费 · 无广</span>
+          <a href="#/offline" className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-xs text-ink-200 no-underline hover:bg-white/10">离线缓存 / 客户端</a>
+          <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-ink-400">免费 · 无广</span>
         </div>
       </div>
       <AccountView account={account}/>
@@ -536,12 +536,12 @@ function Rail({
 
         <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <div className="flex items-center justify-between px-2 pb-1 pt-3">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-ink-400">阅读记录</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-ink-400">阅读记录</span>
             {history.length > 0 && (
               <button
                 type="button"
                 onClick={clearReadingHistory}
-                className="text-[11px] text-ink-400 transition hover:text-ink-100"
+                className="text-xs text-ink-400 transition hover:text-ink-100"
               >
                 清空
               </button>
@@ -592,7 +592,7 @@ function Rail({
                 className="row flex w-full flex-col rounded-lg px-2 py-2 text-left text-[13px] text-ink-300"
               >
                 <span className="w-full truncate text-ink-100">{entry.title}</span>
-                <span className="w-full truncate text-[11px] text-ink-400">
+                <span className="w-full truncate text-xs text-ink-400">
                   {entry.chapterTitle ? `${entry.chapterTitle} · ` : ""}第 {entry.page + 1}
                   {entry.totalPages ? `/${entry.totalPages}` : ""} 页
                 </span>
@@ -601,7 +601,7 @@ function Rail({
           )}
         </div>
 
-        <div className="border-t border-white/5 px-3 py-3 text-[11px] leading-relaxed text-ink-400">
+        <div className="border-t border-white/5 px-3 py-3 text-xs leading-relaxed text-ink-400">
           已索引十万部作品{readable ? " · "+readable.series.length+" 部可读扫描" : ""}
           {needle ? "（筛出 " + shown.length + " 部）" : null}
         </div>
@@ -644,7 +644,7 @@ function Composer({
         spellCheck={false}
       />
       {!value.trim() && (
-        <kbd className="hidden shrink-0 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-ink-400 sm:block">
+        <kbd className="hidden shrink-0 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-xs font-medium text-ink-400 sm:block">
           ⌘K
         </kbd>
       )}
@@ -726,7 +726,7 @@ function Home({
             <Flame size={18} className="shrink-0 text-ink-100" aria-hidden="true" />
             <span className="min-w-0 flex-1 leading-snug">
               <span className="block text-[14px] font-semibold text-ink-100">热度榜</span>
-              <span className="block text-[11px] text-ink-400">日榜 · 周榜 · 年榜，按读者互动排行</span>
+              <span className="block text-xs text-ink-400">日榜 · 周榜 · 年榜，按读者互动排行</span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
           </a>
@@ -734,7 +734,7 @@ function Home({
             <Sparkles size={18} className="shrink-0 text-ink-100" aria-hidden="true" />
             <span className="min-w-0 flex-1 leading-snug">
               <span className="block text-[14px] font-semibold text-ink-100">为你推荐</span>
-              <span className="block text-[11px] text-ink-400">按你的阅读记录与题材偏好找漫画</span>
+              <span className="block text-xs text-ink-400">按你的阅读记录与题材偏好找漫画</span>
             </span>
             <ChevronRight size={16} className="shrink-0 text-ink-400" aria-hidden="true" />
           </a>
@@ -772,7 +772,7 @@ function Home({
         <div className="mt-2 space-y-0.5">
           {readableMatches.length > 0 && (
             <div className="mb-3 rounded-xl border border-white/10 bg-ink-850/60 p-2">
-              <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-400">可读全文</div>
+              <div className="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-ink-400">可读全文</div>
               {readableMatches.map((item, index) => (
                 <button
                   key={item.id}
@@ -785,7 +785,7 @@ function Home({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[14px] text-ink-100">{item.title}</div>
-                    <div className="truncate text-[11px] text-ink-300">
+                    <div className="truncate text-xs text-ink-300">
                       {item.chapters.length} 集 · 
                       {item.chapters.reduce((sum, chapter) => sum + chapter.pageCount, 0).toLocaleString("zh-CN")} 页 · {item.license}
                     </div>
@@ -810,7 +810,7 @@ function Home({
                     <button
                       type="button"
                       onClick={() => setShowAllHistory((prev) => !prev)}
-                      className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
+                      className="rounded-full px-2 py-0.5 text-xs text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
                     >
                       {showAllHistory ? "收起" : `全部 ${readingHistory.length} 部`}
                     </button>
@@ -818,7 +818,7 @@ function Home({
                   <button
                     type="button"
                     onClick={clearReadingHistory}
-                    className="rounded-full px-2 py-0.5 text-[11px] text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
+                    className="rounded-full px-2 py-0.5 text-xs text-ink-400 transition hover:bg-white/10 hover:text-ink-100"
                   >
                     清空记录
                   </button>
@@ -829,7 +829,7 @@ function Home({
             {readingHistory.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 bg-ink-850/40 px-4 py-8 text-center">
                 <p className="text-[13px] text-ink-300">还没有个人阅读记录</p>
-                <p className="mt-1 text-[11px] text-ink-400">
+                <p className="mt-1 text-xs text-ink-400">
                   搜索作品或去「热度榜 / 为你推荐」打开任意漫画，读到哪一页都会自动保存在这里，方便下次一键续读。
                 </p>
               </div>
@@ -856,7 +856,7 @@ function Home({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[13px] font-medium text-ink-100">{item.title}</div>
-                        <div className="mt-0.5 truncate text-[11px] text-ink-400">
+                        <div className="mt-0.5 truncate text-xs text-ink-400">
                           {item.chapterTitle ? `${item.chapterTitle} · ` : ""}第 {item.page + 1}
                           {item.totalPages ? `/${item.totalPages}` : ""} 页
                         </div>
@@ -884,7 +884,7 @@ function Home({
             </div>
           </Section>
 
-          <p className="mt-8 text-center text-[11px] text-ink-400">
+          <p className="mt-8 text-center text-xs text-ink-400">
             目录元数据来自 Kitsu 与 MangaDex，页图仅收录 CC 授权作品。
           </p>
         </>
@@ -944,7 +944,7 @@ const ResultRow = memo(function ResultRow({ entry, onPick, priority = false, eag
       <ResultArtwork key={id+"|"+cover} id={id} cover={cover} title={title} eager={eager} priority={priority} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px] text-ink-100">{title}</div>
-        <div className="truncate text-[11px] text-ink-400">
+        <div className="truncate text-xs text-ink-400">
           {[year ? `${year} 年` : null, sourceLabel(source), source === "readable" ? "可逐页阅读" : popularity ? `${popularity.toLocaleString("zh-CN")} 热度` : null]
             .filter(Boolean)
             .join(" · ")}
@@ -1372,7 +1372,7 @@ function SeriesView({
               >
                 <span className="w-9 shrink-0 text-ink-400">{String(index + 1).padStart(2, "0")}</span>
                 <span className="min-w-0 flex-1 truncate text-ink-100">{chapter.title}</span>
-                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pageCount} 页</span>
+                <span className="shrink-0 text-xs text-ink-400">{chapter.pageCount} 页</span>
               </button>
             ))}
           </div>
@@ -1400,10 +1400,10 @@ function SeriesView({
                     .filter(Boolean)
                     .join(" · ") || `第 ${offset + index + 1} 话`}
                 </span>
-                <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-[10px] text-ink-400">
+                <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-xs text-ink-400">
                   {mdLangLabel(chapter.lang)}
                 </span>
-                <span className="shrink-0 text-[11px] text-ink-400">{chapter.pages ? `${chapter.pages} 页` : "在线"}</span>
+                <span className="shrink-0 text-xs text-ink-400">{chapter.pages ? `${chapter.pages} 页` : "在线"}</span>
               </button>
             ))}
           </div>

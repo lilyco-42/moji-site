@@ -304,7 +304,7 @@ export function MembershipShop({
             <span className="inline-flex items-center gap-1.5 font-mono text-sm font-bold text-[#E6C875]">
               <Wallet size={14} />
               {walletInfo.balance}
-              <span className="text-[11px] font-normal text-ink-400">墨页旧积分</span>
+              <span className="text-xs font-normal text-ink-400">墨页旧积分</span>
             </span>
           )}
           {walletInfo?.storage === "supabase" && (
@@ -471,7 +471,7 @@ export function MembershipShop({
                         onClick={() => handleOpenTierModal(tier)}
                       />
                       {/* Ultra-compact icon perks (no text walls) */}
-                      <div className="flex items-center justify-around rounded-xl border border-white/10 bg-black/25 px-2 py-1.5 font-mono text-[11px] text-ink-300">
+                      <div className="flex items-center justify-around rounded-xl border border-white/10 bg-black/25 px-2 py-1.5 font-mono text-xs text-ink-300">
                         <span className="inline-flex items-center gap-1" title="每日可阅读">
                           <BookOpen size={11} className="text-[#E6C875]" />
                           {tier.dailyWorks >= 999 ? "∞" : tier.dailyWorks}
@@ -512,7 +512,7 @@ export function MembershipShop({
                   <button
                     type="button"
                     onClick={() => triggerStage("tiers")}
-                    className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-ink-300 hover:bg-white/10"
+                    className="rounded-lg border border-white/10 px-2 py-1 text-xs text-ink-300 hover:bg-white/10"
                   >
                     返回卡面
                   </button>
@@ -550,7 +550,7 @@ export function MembershipShop({
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-[11px]"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-black/30 px-3 py-1.5 text-xs"
                     >
                       <span className="truncate text-ink-300">{item.note}</span>
                       <span className={`shrink-0 font-mono font-semibold ${delta >= 0 ? "text-emerald-300" : "text-amber-300"}`}>
@@ -578,7 +578,7 @@ export function MembershipShop({
                     href={plans?.developerApi.openapiUrl ?? "/api/v1/manga/openapi.json"}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono text-[11px] text-[#E6C875] hover:underline"
+                    className="font-mono text-xs text-[#E6C875] hover:underline"
                   >
                     OpenAPI
                   </a>
@@ -591,7 +591,7 @@ export function MembershipShop({
               <div className="flex flex-wrap items-center gap-2">
                 {devStatus?.key ? (
                   <>
-                    <code className="rounded-lg bg-black/40 px-2.5 py-1 font-mono text-[11px] text-ink-200">
+                    <code className="rounded-lg bg-black/40 px-2.5 py-1 font-mono text-xs text-ink-200">
                       {devStatus.key.prefix}••••
                     </code>
                     <button
@@ -624,7 +624,7 @@ export function MembershipShop({
               </div>
 
               {newPlainKey && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 font-mono text-[11px] text-emerald-200">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200">
                   <span className="truncate">{newPlainKey}</span>
                   <button
                     type="button"
@@ -640,7 +640,7 @@ export function MembershipShop({
                 </div>
               )}
 
-              <pre className="overflow-x-auto rounded-lg bg-black/40 p-2.5 font-mono text-[11px] text-ink-300">
+              <pre className="overflow-x-auto rounded-lg bg-black/40 p-2.5 font-mono text-xs text-ink-300">
                 {`curl -H "Authorization: Bearer ${newPlainKey || "moji_live_KEY"}" "${baseUrl}/search?q=one+piece"`}
               </pre>
             </div>
@@ -674,18 +674,18 @@ export function MembershipShop({
             desktopPreview={
               <div className="space-y-3">
                 {previewCard(false)}
-                <div className="grid grid-cols-3 gap-2 text-center font-mono text-[11px] text-ink-300">
+                <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs text-ink-300">
                   <div className="rounded-xl border border-white/10 bg-black/30 py-2">
                     <div className="text-[#E6C875]">{selectedTier.dailyWorks >= 999 ? "∞" : selectedTier.dailyWorks}</div>
-                    <div className="mt-0.5 text-[10px] text-ink-400">部/日</div>
+                    <div className="mt-0.5 text-xs text-ink-400">部/日</div>
                   </div>
                   <div className="rounded-xl border border-white/10 bg-black/30 py-2">
                     <div className="text-[#E6C875]">{selectedTier.dailyShares}</div>
-                    <div className="mt-0.5 text-[10px] text-ink-400">分享链/日</div>
+                    <div className="mt-0.5 text-xs text-ink-400">分享链/日</div>
                   </div>
                   <div className="rounded-xl border border-white/10 bg-black/30 py-2">
                     <div className="text-[#E6C875]">{selectedTier.dailyApiCalls > 0 ? selectedTier.dailyApiCalls : "—"}</div>
-                    <div className="mt-0.5 text-[10px] text-ink-400">API/日</div>
+                    <div className="mt-0.5 text-xs text-ink-400">API/日</div>
                   </div>
                 </div>
               </div>

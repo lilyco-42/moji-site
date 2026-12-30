@@ -105,7 +105,7 @@ export function RequestView() {
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
             提交许愿
           </button>
-          <span className="text-[11px] text-ink-400">由 ALTCHA 开源工作量证明保护 · MIT</span>
+          <span className="text-xs text-ink-400">由 ALTCHA 开源工作量证明保护 · MIT</span>
         </div>
 
         {error && <div className="text-[12px] text-[#f2a4a4]">{error}</div>}
@@ -123,7 +123,7 @@ export function RequestView() {
           {wishes.map((wish, index) => (
             <div key={`${wish.title}-${index}`} className="row rounded-lg px-2 py-2">
               <div className="truncate text-[13px] text-ink-100">{wish.title}</div>
-              {wish.note && <div className="truncate text-[11px] text-ink-400">{wish.note}</div>}
+              {wish.note && <div className="truncate text-xs text-ink-400">{wish.note}</div>}
             </div>
           ))}
         </div>

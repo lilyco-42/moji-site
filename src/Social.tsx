@@ -74,6 +74,7 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   const [emailNote,setEmailNote]=useState("");
   const [emailBusy,setEmailBusy]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [lilycoBusy,setLilycoBusy]=useState(false);
   const [err,setErr]=useState("");
   const [saved,setSaved]=useState<Saved[]>([]);
   const [page,setPage]=useState(1);
@@ -81,6 +82,20 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
   const [ready,setReady]=useState(false);
   const [collectionError,setCollectionError]=useState("");
   const user=account.user;
+
+  function beginLilycoLogin(){
+    setLilycoBusy(true);
+  }
+  useEffect(()=>{
+    if(!lilycoBusy) return;
+    const timer=window.setTimeout(()=>window.location.assign("/api/account/lilyco/start"),60);
+    return ()=>window.clearTimeout(timer);
+  },[lilycoBusy]);
+  useEffect(()=>{
+    const reset=()=>setLilycoBusy(false);
+    window.addEventListener("pageshow",reset);
+    return ()=>window.removeEventListener("pageshow",reset);
+  },[]);
   useEffect(()=>{
     let live=true;setLoginDevice(null);setDeviceError("");setRecordDevice(false);
     if(user) void api<{device:{kind:string;system:string;browser:string;loggedAt:number}|null}>("/api/account/login-device")
@@ -159,9 +174,10 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2.5">
-                <a href="/api/account/lilyco/start" className={primary + " flex-1 min-w-[200px]"}>
-                  <LogIn size={16} aria-hidden="true" />
-                  {user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录 / 注册"}
+                <a href="/api/account/lilyco/start" className={primary + " flex-1 min-w-[200px]"} aria-busy={lilycoBusy}
+                  onClick={(e)=>{e.preventDefault();if(!lilycoBusy)beginLilycoLogin();}}>
+                  {lilycoBusy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <LogIn size={16} aria-hidden="true" />}
+                  {lilycoBusy ? "正在跳转登录…" : user ? "关联 Lilyco 账号" : "使用 Lilyco 账号登录 / 注册"}
                 </a>
                 {!user && (
                   <a href="https://lilyco42.top/downloads/" target="_blank" rel="noreferrer" className={button}>
@@ -219,16 +235,16 @@ export function AccountView({account}:{account:ReturnType<typeof useSocialAccoun
                 <a
                   key={item.title}
                   href={unified ? "/api/account/lilyco/start" : "#"}
-                  onClick={(e) => { if (!unified) { e.preventDefault(); setRegister(true); } }}
+                  onClick={(e) => { e.preventDefault(); if (!unified) { setRegister(true); return; } if (!lilycoBusy) beginLilycoLogin(); }}
                   className="group flex flex-col justify-between rounded-xl border border-white/10 bg-white/[0.025] p-3.5 transition hover:border-white/25 hover:bg-white/[0.05]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[14px] font-medium text-ink-100 group-hover:text-white">{item.title}</span>
-                    <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-ink-400">{item.tag}</span>
+                    <span className="shrink-0 rounded-full border border-white/10 px-2 py-0.5 text-xs text-ink-400">{item.tag}</span>
                   </div>
                   <p className="mt-1.5 text-[12px] leading-relaxed text-ink-400">{item.desc}</p>
-                  <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-ink-300 group-hover:text-ink-100">
-                    登录后阅读 <ChevronRight size={12} aria-hidden="true" />
+                  <span className="mt-2 inline-flex items-center gap-1 text-xs text-ink-300 group-hover:text-ink-100">
+                    {lilycoBusy ? <><Loader2 size={12} className="animate-spin" aria-hidden="true" />正在跳转登录…</> : <>登录后阅读 <ChevronRight size={12} aria-hidden="true" /></>}
                   </span>
                 </a>
               ))}

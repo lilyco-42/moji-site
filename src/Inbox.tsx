@@ -103,9 +103,9 @@ export function InboxView() {
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
                   <span className="truncate text-[13px] text-ink-100">{item.subject || "（无主题）"}</span>
-                  <span className="ml-auto shrink-0 text-[11px] text-ink-400">{stamp(item.received_at)}</span>
+                  <span className="ml-auto shrink-0 text-xs text-ink-400">{stamp(item.received_at)}</span>
                 </span>
-                <span className="mt-0.5 block truncate text-[11px] text-ink-400">
+                <span className="mt-0.5 block truncate text-xs text-ink-400">
                   {item.from} · {bytes(item.size)}
                   {item.preview ? " · " + item.preview.replace(/\s+/g, " ").slice(0, 60) : ""}
                 </span>

@@ -212,7 +212,7 @@ export function MangaReader({ seriesId, seriesTitle, chapterId, onBack, onChapte
           <div className="truncate text-[13px] font-medium text-ink-100">
             {data?.mangaTitle || seriesTitle || "在线试读"}
           </div>
-          <div className="truncate text-[11px] text-ink-400">
+          <div className="truncate text-xs text-ink-400">
             {label}
             {data ? ` · ${mdLangLabel(data.lang)}` : ""}
             {data && data.total ? ` · ${data.index + 1}/${data.total}` : ""}

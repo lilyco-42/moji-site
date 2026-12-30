@@ -164,7 +164,7 @@ export function OfflineRescue({
               >
                 <div className="min-w-0">
                   <div className="truncate font-medium text-ink-100">{item.title}</div>
-                  <div className="mt-0.5 font-mono text-[11px] text-ink-400">
+                  <div className="mt-0.5 font-mono text-xs text-ink-400">
                     {item.format} · {item.pages} 页 · {item.license}
                   </div>
                 </div>
@@ -179,7 +179,7 @@ export function OfflineRescue({
                       夸克转存 <ArrowUpRight size={12} />
                     </a>
                   ) : (
-                    <span className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-ink-400">
+                    <span className="rounded-lg border border-white/10 px-2.5 py-1 text-xs text-ink-400">
                       可在作品页直接打包 CBZ
                     </span>
                   )}
@@ -230,7 +230,7 @@ export function OfflineRescue({
               >
                 <div className="min-w-0">
                   <div className="truncate font-medium text-ink-100">{item.title}</div>
-                  <div className="truncate text-[11px] text-ink-400">
+                  <div className="truncate text-xs text-ink-400">
                     {item.chapterTitle ? `${item.chapterTitle} · ` : ""}
                     {item.totalPages ? `第 ${item.page + 1}/${item.totalPages} 页` : `第 ${item.page + 1} 页`}
                   </div>
@@ -239,7 +239,7 @@ export function OfflineRescue({
                   <button
                     type="button"
                     onClick={() => onOpenSeries(item.seriesId)}
-                    className="shrink-0 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-ink-300 hover:bg-white/10 hover:text-ink-100"
+                    className="shrink-0 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-ink-300 hover:bg-white/10 hover:text-ink-100"
                   >
                     继续
                   </button>

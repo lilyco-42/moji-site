@@ -86,7 +86,7 @@ export function SharePreview({
       {/* Top Inviter Banner */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D4AF37]/35 bg-gradient-to-r from-[#191610] via-[#12110e] to-[#1a1711] p-4">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#E6C875]">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E6C875]">
             <Crown size={13} />
             由墨页会员 @{data.inviterName} 推荐 · 免注册试读第 1 章
           </div>

@@ -99,7 +99,7 @@ export function HotRank() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium text-ink-100" title={work.title}>{work.title}</span>
-                      <span className="mt-0.5 block break-words text-[11px] text-ink-400">赞 {work.likes} · 收藏 {work.favorites} · 评论用户 {work.comments}</span>
+                      <span className="mt-0.5 block break-words text-xs text-ink-400">赞 {work.likes} · 收藏 {work.favorites} · 评论用户 {work.comments}</span>
                     </span>
                     <span className="shrink-0 text-right text-[12px] tabular-nums text-ink-300" aria-label={work.score + " 热度分"}>
                       {work.score} 分
@@ -113,7 +113,7 @@ export function HotRank() {
             <p className="px-1 text-[13px] text-ink-400">这段时间还没有互动，去给喜欢的作品点个赞吧。</p>
           )}
         </div>
-        <p className="mt-5 px-1 text-[11px] leading-relaxed text-ink-400">
+        <p className="mt-5 px-1 text-xs leading-relaxed text-ink-400">
           点赞 1 分，收藏 2 分，评论 3 分。同一用户对同一作品的多条评论只计一次。
         </p>
       </CommunitySection>

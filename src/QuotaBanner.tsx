@@ -67,7 +67,7 @@ export function QuotaBanner() {
   return (
     <div
       role="status"
-      className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${shell}`}
+      className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${shell}`}
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden="true" />

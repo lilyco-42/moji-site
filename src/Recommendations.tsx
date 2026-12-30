@@ -244,7 +244,7 @@ function RecommendationScreen() {
                 你的阅读画像：{persona.archetype}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-400">
               {persona.browsingCount > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5">
                   <BookOpen size={11} />
@@ -270,7 +270,7 @@ function RecommendationScreen() {
               <div key={g.id} className="rounded-xl bg-white/5 px-2.5 py-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-ink-100">{g.label}</span>
-                  <span className="font-mono text-[11px] text-ink-300">{g.pct}%</span>
+                  <span className="font-mono text-xs text-ink-300">{g.pct}%</span>
                 </div>
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                   <div
@@ -304,19 +304,19 @@ function RecommendationScreen() {
                         <span className="mt-1 flex flex-wrap items-center gap-1.5">
                           {badge && (
                             <span
-                              className={`inline-flex rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${badge.tone}`}
+                              className={`inline-flex rounded-full border px-1.5 py-0.5 text-xs font-medium ${badge.tone}`}
                             >
                               {badge.label}
                             </span>
                           )}
                           {item.matchPct && (
-                            <span className="font-mono text-[10px] text-ink-300">
+                            <span className="font-mono text-xs text-ink-300">
                               匹配 {item.matchPct}%
                             </span>
                           )}
                         </span>
                         <span className="mt-1 block text-xs text-ink-400">{item.reason}</span>
-                        <span className="mt-1 block text-[11px] text-ink-400">
+                        <span className="mt-1 block text-xs text-ink-400">
                           {item.tags
                             .map((tag) => feed.topics.find((topic) => topic.id === tag)?.label)
                             .filter(Boolean)
